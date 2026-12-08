@@ -1,0 +1,2 @@
+{ "name": "unpaidly-api", "private": true, "type": "module",
+  "scripts": { "test": "node --test --experimental-sqlite test/*.test.mjs" } }
