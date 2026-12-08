@@ -28,3 +28,16 @@ Marking an invoice paid or deleting it cancels pending reminders.
 
 
 Security notes: CORS uses an exact allow-list (`ALLOWED_ORIGIN`, comma separated) and fails closed when it is unset. `UNSUB_SECRET` is required (16+ chars); without it no reminder is sent and /u returns 503. Opt-out cancels pending reminders only for the invoices (same user_id and invoice id) addressed to that email. Invoices over 8000 bytes of JSON or with an invalid due date or updatedAt are listed in `rejected` and never stored truncated.
+
+## Reminder stages (same ladder as the app)
+
+| Stage | Name | Sent at | Text |
+|---|---|---|---|
+| 1 | Friendly | due date + 1 day | friendly reminder |
+| 2 | Firm | due date + 7 days | firm follow-up |
+| 3 | Final notice | due date + 14 days | final notice, payment within 7 days |
+| 4 | Formal request | due date + 30 days | "Formal payment request: invoice N", pay within 14 days |
+
+This matches `index.html` (Day +1 Friendly, +7 Firm, +14 Final notice, +30 Formal request). A test reads `index.html` and fails if the two drift apart.
+Re-scheduling an invoice never creates or sends a stage that was already sent; only unsent stages are rescheduled.
+Templates only, not legal advice. The backend is not deployed or wired to the app.
