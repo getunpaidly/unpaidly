@@ -1,0 +1,31 @@
+# Deploy runbook (free tiers, no card)
+
+Current state (2026-12-08): Cloudflare account on the brand email, Worker `unpaidly-api` deployed, D1 `unpaidly-db` created and bound as DB, schema applied, cron every 15 minutes, vars and UNSUB_SECRET set. Not done yet: Brevo (email sending).
+
+Free limits checked 2026-12-08: Brevo Free = 300 email sends per day (https://help.brevo.com/hc/en-us/articles/208580669-FAQs-What-are-the-limits-of-the-Free-plan). Cloudflare D1 Workers Free = 5M rows read/day, 100k rows written/day, 5 GB storage (https://developers.cloudflare.com/d1/platform/pricing/); Workers Free = 100,000 requests/day (https://www.cloudflare.com/plans/developer-platform/). Re-check before relying on them.
+
+## A. Brevo (email sending)
+1. Sign up at brevo.com with the brand email, Free plan. Verify email and any SMS code.
+2. Brevo > Senders: add the brand sender address and confirm it from the inbox. (A domain with SPF/DKIM delivers better; without one, mail may land in spam.)
+3. Brevo > SMTP & API > API keys: create a key named unpaidly. Keep it in the vault, never in the repo.
+4. Cloudflare > Workers > unpaidly-api > Settings: add variable FROM_EMAIL (the verified sender) and secret BREVO_API_KEY.
+
+## B. Redeploy from the CLI (optional)
+```
+cd backend
+npx wrangler login
+npx wrangler d1 execute unpaidly-db --remote --file schema.sql
+npx wrangler secret put BREVO_API_KEY
+npx wrangler secret put UNSUB_SECRET    # any 32+ random chars
+npx wrangler deploy
+```
+
+## C. Smoke test (no real clients)
+1. `curl https://unpaidly-api.unpaidly.workers.dev/api/health` gives `{"ok":true}`.
+2. POST /api/auth/request with the brand email, open the emailed link token, POST /api/auth/verify.
+3. Sync one invoice whose clientEmail is a test inbox the team owns, schedule it, wait for the 15-minute cron, check the email and its opt-out link.
+4. Click the opt-out link, confirm a second schedule gives `recipient_opted_out`.
+5. DELETE /api/account, confirm D1 is empty (`wrangler d1 execute unpaidly-db --remote --command "select count(*) from users"`).
+
+## D. Go live (after QA sign-off only)
+Load sync.js in index.html with `window.UNPAIDLY_API` set, add the sign-in button. Rollback: remove the script tag (the app is local-first and unaffected), delete the Worker in the dashboard to stop the API.
