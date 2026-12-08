@@ -1,0 +1,19 @@
+name = "unpaidly-api"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+[triggers]
+crons = ["*/15 * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "unpaidly-db"
+database_id = "82e6c68c-4b44-42f6-aa5b-8d5f2d403982"
+
+[vars]
+ALLOWED_ORIGIN = "https://getunpaidly.github.io"
+APP_URL = "https://getunpaidly.github.io/unpaidly/"
+FROM_NAME = "Unpaidly"
+API_URL = "https://unpaidly-api.unpaidly.workers.dev"
+# FROM_EMAIL = "<verified Brevo sender>"   set in the Cloudflare dashboard once Brevo sender is verified
+# Secrets (dashboard or wrangler secret put): BREVO_API_KEY, UNSUB_SECRET
