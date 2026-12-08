@@ -10,8 +10,8 @@ const db = new DatabaseSync(process.env.DEV_DB || ':memory:');
 db.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
 const DB = { prepare: sql => { let a = []; const o = { bind: (...x) => { a = x; return o; }, run: async () => { db.prepare(sql).run(...a); return {}; }, first: async () => db.prepare(sql).get(...a) ?? null, all: async () => ({ results: db.prepare(sql).all(...a) }) }; return o; } };
 const PORT = Number(process.env.PORT) || 8787;
-const env = { DB, BREVO_API_KEY: 'dev', FROM_EMAIL: 'dev@localhost', FROM_NAME: 'Unpaidly dev', ALLOWED_ORIGIN: '*',
-  APP_URL: process.env.APP_URL || 'http://localhost:8000/', API_URL: `http://localhost:${PORT}`, UNSUB_SECRET: 'dev' };
+const env = { DB, BREVO_API_KEY: 'dev', FROM_EMAIL: 'dev@localhost', FROM_NAME: 'Unpaidly dev', ALLOWED_ORIGIN: process.env.ALLOWED_ORIGIN || 'http://localhost:8000',
+  APP_URL: process.env.APP_URL || 'http://localhost:8000/', API_URL: `http://localhost:${PORT}`, UNSUB_SECRET: 'dev-only-secret-0123456789' };
 
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (u, init) => {

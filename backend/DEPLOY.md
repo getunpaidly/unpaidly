@@ -1,6 +1,10 @@
 # Deploy runbook (free tiers, no card)
 
-Current state (2026-12-08): Cloudflare account on the brand email, Worker `unpaidly-api` deployed, D1 `unpaidly-db` created and bound as DB, schema applied, cron every 15 minutes, vars and UNSUB_SECRET set. Not done yet: Brevo (email sending).
+Deployment procedure vs verified deployment:
+- Verified deployment: NONE in this repo. No evidence (health-check output, dashboard screenshot without secrets) is attached yet. Treat the Worker and D1 as not deployed until section C is run and its output is posted on the PR.
+- Unverified claim from the previous revision of this file: a Worker `unpaidly-api` and D1 `unpaidly-db` were created on the brand Cloudflare account. This was not checked by QA or the owner.
+- Required config (the Worker refuses to send mail or serve opt-out links without it): `UNSUB_SECRET` (16+ random characters, no default) and `ALLOWED_ORIGIN` (exact origin of the app, for example https://getunpaidly.github.io; if unset, CORS sends no allow-origin header).
+- Not done: Brevo (email sending). Do not enable Brevo, FROM_EMAIL, BREVO_API_KEY or the cron trigger until QA passes and the owner approves an external service.
 
 Free limits checked 2026-12-08: Brevo Free = 300 email sends per day (https://help.brevo.com/hc/en-us/articles/208580669-FAQs-What-are-the-limits-of-the-Free-plan). Cloudflare D1 Workers Free = 5M rows read/day, 100k rows written/day, 5 GB storage (https://developers.cloudflare.com/d1/platform/pricing/); Workers Free = 100,000 requests/day (https://www.cloudflare.com/plans/developer-platform/). Re-check before relying on them.
 

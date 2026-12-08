@@ -25,3 +25,6 @@ Marking an invoice paid or deleting it cancels pending reminders.
 - Every reminder carries a signed opt-out link. Opted-out addresses are never emailed and cannot be scheduled.
 - Sign-in emails: 5 per hour per address. Same reply whether or not the address exists.
 - Failed sends retry 3 times, then `failed`.
+
+
+Security notes: CORS uses an exact allow-list (`ALLOWED_ORIGIN`, comma separated) and fails closed when it is unset. `UNSUB_SECRET` is required (16+ chars); without it no reminder is sent and /u returns 503. Opt-out cancels pending reminders only for the invoices (same user_id and invoice id) addressed to that email. Invoices over 8000 bytes of JSON or with an invalid due date or updatedAt are listed in `rejected` and never stored truncated.
