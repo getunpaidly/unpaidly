@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Invoice Chaser - get paid on time without the awkward emails</title>
-<meta name="description" content="Escalating payment reminders for freelancers: friendly, firm, final notice and a demand letter. Free for 3 open invoices.">
+<title>Unpaidly - late payment messages in 5 languages, free</title>
+<meta name="description" content="Escalating payment messages for freelancers in 5 languages: friendly, firm, final notice and a demand letter. Free for 5 open invoices.">
 <style>
 :root{--bg:#0f172a;--card:#fff;--ink:#0f172a;--mut:#64748b;--acc:#16a34a;--warn:#d97706;--bad:#dc2626}
 *{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui,Segoe UI,Roboto,sans-serif;color:var(--ink);background:#f1f5f9}
@@ -25,11 +25,11 @@ footer{text-align:center;color:var(--mut);padding:30px}
 dialog{border:0;border-radius:12px;max-width:640px;width:92%;padding:20px}
 </style></head><body>
 <header><h1>Get paid on time. Without the awkward emails.</h1>
-<p>Invoice Chaser writes the follow-up for you: friendly, firm, final notice, then a demand letter. You send it in one click by email or WhatsApp. Works with any invoice, any currency.</p>
+<p>Unpaidly writes the follow-up for you: friendly, firm, final notice, then a demand letter. You send it in one click by email or WhatsApp. Email or WhatsApp, in English, Arabic, Spanish, Portuguese or French. Any invoice, any currency, any payment method.</p>
 <a class="btn" href="#app">Try it free, no signup</a></header>
 <main>
 <section id="app"><h2>Your invoices</h2>
-<p class="small">Free plan: up to 3 open invoices. Data stays in your browser on this device. Nothing is uploaded.</p>
+<p class="small">Free plan: up to 5 open invoices. Data stays in your browser on this device. Nothing is uploaded.</p>
 <form id="f">
 <input id="client" placeholder="Client name" required>
 <input id="email" type="email" placeholder="Client email">
@@ -40,6 +40,7 @@ dialog{border:0;border-radius:12px;max-width:640px;width:92%;padding:20px}
 <input id="due" type="date" required>
 <input id="link" placeholder="Payment/invoice link (optional)">
 <input id="me" placeholder="Your name / business" required>
+<select id="lang"><option value="en">English</option><option value="ar">العربية</option><option value="es">Español</option><option value="pt">Português</option><option value="fr">Français</option></select>
 <button class="btn" type="submit">Add invoice</button></form>
 <div id="warn" class="small" style="color:var(--bad)"></div>
 <div style="overflow:auto"><table><thead><tr><th>Client</th><th>Invoice</th><th>Amount</th><th>Due</th><th>Stage</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
@@ -52,12 +53,12 @@ dialog{border:0;border-radius:12px;max-width:640px;width:92%;padding:20px}
 <div><b>Day +30: Demand letter</b><br>A formal letter you can send or keep as a record.</div></div>
 <p class="small">The app tells you which stage each invoice is in today. You choose when to send. Nothing is sent automatically in this version.</p></section>
 <section id="pricing"><h2>Pricing</h2><div class="grid">
-<div class="plan"><b>Free</b><div class="price">$0</div>3 open invoices<br>All four message stages<br>Email and WhatsApp links<br><br><a class="btn sec" href="#app">Use it now</a></div>
-<div class="plan hi"><b>Pro</b><div class="price">$9<span class="small">/mo</span></div>Unlimited invoices<br>Automatic scheduled sending<br>Sync across devices<br>Your own wording and logo<br><br><a class="btn" href="#" onclick="wl('Pro');return false">Join the Pro waitlist</a></div>
-<div class="plan"><b>Studio</b><div class="price">$19<span class="small">/mo</span></div>Everything in Pro<br>Team members<br>Bulk CSV import<br>Client payment-history view<br><br><a class="btn sec" href="#" onclick="wl('Studio');return false">Join the Studio waitlist</a></div></div>
-<p class="small">Pro and Studio are not on sale yet. The waitlist tells us whether to build them. For comparison: Invoice Ninja Pro is $14/mo and InvoiceSherpa starts at $49/mo (their public pricing pages, Dec 2026).</p></section>
+<div class="plan"><b>Free</b><div class="price">$0</div>5 open invoices<br>All four message stages<br>Email and WhatsApp links<br><br><a class="btn sec" href="#app">Use it now</a></div>
+<div class="plan hi"><b>Pro</b><div class="price">$3.49<span class="small">/mo</span></div>or $29/year<br>Unlimited invoices<br>Automatic scheduled sending<br>Sync across devices<br>Your own wording, any payment link<br><br><a class="btn" href="#" onclick="wl('Pro');return false">Join the Pro waitlist (opens soon)</a></div>
+<div class="plan"><b>Studio (team)</b><div class="price small">Later</div>Planned after Pro has real users. No price until we can back it with a working product.</div></div>
+<p class="small">Pro and Studio are not on sale yet. The waitlist tells us whether to build them. For comparison, from public pricing pages in Dec 2026: NudgeBill Pro $5/mo, Invoice Ninja Pro $14/mo, InvoiceSherpa from $49/mo.</p></section>
 </main>
-<footer>Invoice Chaser &middot; messages are templates, not legal advice.</footer>
+<footer>Unpaidly &middot; messages are templates, not legal advice.</footer>
 <dialog id="dlg"><h3 id="dt"></h3><div id="db" class="msg"></div><p>
 <a class="btn sm" id="mail" href="#">Open in email app</a> <a class="btn sm" id="wa" href="#" target="_blank" rel="noopener">Send on WhatsApp</a> <button class="btn sm sec" id="cp">Copy text</button> <button class="btn sm sec" onclick="dlg.close()">Close</button></p></dialog>
 <script>
@@ -70,16 +71,40 @@ const SN=['Not due yet','Friendly','Firm','Final notice','Demand letter','Paid']
 const SC=['s0','s1','s2','s3','s4','paid'];
 const money=i=>i.cur.toUpperCase()+' '+Number(i.amt).toFixed(2);
 function track(ev){try{const k='ic_events';const e=JSON.parse(localStorage.getItem(k)||'{}');e[ev]=(e[ev]||0)+1;localStorage.setItem(k,JSON.stringify(e))}catch(_){}}
-function text(i,s){const n=days(i.due),L=i.link?`\nPay or view the invoice here: ${i.link}`:'';
-const head=`Invoice ${i.num} (${money(i)}), due ${i.due}`;
-const t={
-1:{s:`Quick reminder: invoice ${i.num}`,b:`Hi ${i.client},\n\nA friendly reminder that ${head} is now ${n} day(s) past due. It may have slipped through, so I'm sending a note in case.${L}\n\nIf you've already paid, thank you and please ignore this.\n\nBest,\n${i.me}`},
-2:{s:`Overdue: invoice ${i.num}, ${n} days`,b:`Hi ${i.client},\n\nI'm following up on ${head}. It is now ${n} days overdue. Please arrange payment of ${money(i)} within the next 3 business days, or reply with the date you will pay.${L}\n\nThank you,\n${i.me}`},
-3:{s:`Final notice: invoice ${i.num}`,b:`Dear ${i.client},\n\nThis is a final notice for ${head}, now ${n} days overdue. Unless payment of ${money(i)} is received within 7 days, I will have to stop further work and pursue the amount through formal channels.${L}\n\nPlease reply today to confirm payment.\n\nRegards,\n${i.me}`},
-4:{s:`Formal demand for payment: invoice ${i.num}`,b:`${new Date().toISOString().slice(0,10)}\n\nTo: ${i.client}\nFrom: ${i.me}\n\nRe: Demand for payment of ${money(i)}, invoice ${i.num}\n\nOur records show the above invoice, due ${i.due}, remains unpaid after ${n} days and after earlier reminders. We demand payment in full within 10 days of this letter. If payment is not received, we reserve the right to add any interest or costs allowed by law and to start recovery proceedings, including small-claims action where available.${L}\n\nPlease treat this as formal notice.\n\n${i.me}\n\n(Template only. Check the rules where you and your client are based.)`}}[s];return t}
+const T={
+en:{ds:'Dear',gr:'Hi',s1:n=>`Quick reminder: invoice ${n}`,b1:(c,h,n,L,me)=>`Hi ${c},\n\nA friendly reminder that ${h} is now ${n} day(s) past due. It may have slipped through, so I'm sending a note in case.${L}\n\nIf you've already paid, thank you and please ignore this.\n\nBest,\n${me}`,
+ s2:(n,d)=>`Overdue: invoice ${n}, ${d} days`,b2:(c,h,n,L,me,a)=>`Hi ${c},\n\nI'm following up on ${h}. It is now ${n} days overdue. Please arrange payment of ${a} within the next 3 business days, or reply with the date you will pay.${L}\n\nThank you,\n${me}`,
+ s3:n=>`Final notice: invoice ${n}`,b3:(c,h,n,L,me,a)=>`Dear ${c},\n\nThis is a final notice for ${h}, now ${n} days overdue. Unless payment of ${a} is received within 7 days, I will have to stop further work and pursue the amount through formal channels.${L}\n\nPlease reply today to confirm payment.\n\nRegards,\n${me}`,
+ s4:n=>`Formal demand for payment: invoice ${n}`,b4:(c,h,n,L,me,a,i,dt)=>`${dt}\n\nTo: ${c}\nFrom: ${me}\n\nRe: Demand for payment of ${a}, invoice ${i}\n\nOur records show the above invoice, due ${h}, remains unpaid after ${n} days and after earlier reminders. We demand payment in full within 10 days of this letter. If payment is not received, we reserve the right to add any interest or costs allowed by law and to start recovery proceedings, including small-claims action where available.${L}\n\nPlease treat this as formal notice.\n\n${me}\n\n(Template only. Check the rules where you and your client are based.)`,
+ inv:(i,a,d)=>`invoice ${i} (${a}), due ${d}`,pay:'Pay or view the invoice here:'},
+ar:{inv:(i,a,d)=>`الفاتورة رقم ${i} (${a}) المستحقة بتاريخ ${d}`,pay:'رابط الدفع أو عرض الفاتورة:',
+ s1:n=>`تذكير ودّي بالفاتورة ${n}`,b1:(c,h,n,L,me)=>`مرحبًا ${c}،\n\nتذكير ودّي بأن ${h} تأخر سدادها ${n} يوم. ربما فاتك الأمر، لذلك أرسل هذه الرسالة.${L}\n\nإذا كنت قد دفعت بالفعل، شكرًا لك وأرجو تجاهل هذه الرسالة.\n\nمع التحية،\n${me}`,
+ s2:(n,d)=>`فاتورة متأخرة ${n}: ${d} يوم`,b2:(c,h,n,L,me,a)=>`مرحبًا ${c}،\n\nأتابع معك بخصوص ${h}. مرّ على موعد الاستحقاق ${n} يوم. أرجو سداد مبلغ ${a} خلال 3 أيام عمل، أو إبلاغي بموعد الدفع.${L}\n\nشكرًا لك،\n${me}`,
+ s3:n=>`إشعار أخير: الفاتورة ${n}`,b3:(c,h,n,L,me,a)=>`السيد/السيدة ${c}،\n\nهذا إشعار أخير بخصوص ${h}، وقد تأخر السداد ${n} يوم. إن لم يصلني مبلغ ${a} خلال 7 أيام فسأضطر إلى إيقاف العمل واتخاذ الإجراءات الرسمية لتحصيل المبلغ.${L}\n\nأرجو الرد اليوم لتأكيد السداد.\n\nتحياتي،\n${me}`,
+ s4:n=>`مطالبة رسمية بالسداد: الفاتورة ${n}`,b4:(c,h,n,L,me,a,i,dt)=>`${dt}\n\nإلى: ${c}\nمن: ${me}\n\nالموضوع: مطالبة بسداد ${a} عن الفاتورة ${i}\n\nتظهر سجلاتنا أن الفاتورة المذكورة، المستحقة بتاريخ ${h}، لم تُسدَّد بعد مرور ${n} يوم وبعد عدة تذكيرات. نطالب بسداد المبلغ كاملًا خلال 10 أيام من تاريخ هذا الخطاب، وإلا فنحتفظ بحقنا في المطالبة بأي فوائد أو تكاليف يجيزها القانون وفي اتخاذ إجراءات التحصيل القانونية.${L}\n\nنرجو اعتبار هذا إشعارًا رسميًا.\n\n${me}\n\n(نموذج فقط. راجع القوانين المعمول بها في بلدك وبلد عميلك.)`},
+es:{inv:(i,a,d)=>`la factura ${i} (${a}), con vencimiento el ${d}`,pay:'Paga o consulta la factura aquí:',
+ s1:n=>`Recordatorio: factura ${n}`,b1:(c,h,n,L,me)=>`Hola ${c}:\n\nUn recordatorio amable: ${h} lleva ${n} día(s) vencida. Quizá se pasó por alto, por eso te escribo.${L}\n\nSi ya la pagaste, gracias y por favor ignora este mensaje.\n\nSaludos,\n${me}`,
+ s2:(n,d)=>`Factura vencida ${n}: ${d} días`,b2:(c,h,n,L,me,a)=>`Hola ${c}:\n\nTe escribo por ${h}. Lleva ${n} días vencida. Por favor realiza el pago de ${a} en los próximos 3 días hábiles o indícame la fecha en que pagarás.${L}\n\nGracias,\n${me}`,
+ s3:n=>`Aviso final: factura ${n}`,b3:(c,h,n,L,me,a)=>`Estimado/a ${c}:\n\nEste es un aviso final por ${h}, vencida hace ${n} días. Si no recibo el pago de ${a} en 7 días, tendré que suspender el trabajo y reclamar el importe por las vías formales.${L}\n\nPor favor responde hoy para confirmar el pago.\n\nAtentamente,\n${me}`,
+ s4:n=>`Requerimiento formal de pago: factura ${n}`,b4:(c,h,n,L,me,a,i,dt)=>`${dt}\n\nPara: ${c}\nDe: ${me}\n\nAsunto: Requerimiento de pago de ${a}, factura ${i}\n\nSegún nuestros registros, la factura indicada, con vencimiento el ${h}, sigue impagada tras ${n} días y tras recordatorios anteriores. Exigimos el pago íntegro en un plazo de 10 días desde esta carta. De lo contrario, nos reservamos el derecho de cobrar los intereses o costes que permita la ley e iniciar acciones de reclamación, incluida la vía de pequeñas causas cuando exista.${L}\n\nTrate esta carta como notificación formal.\n\n${me}\n\n(Solo plantilla. Verifica las normas del lugar donde estáis tú y tu cliente.)`},
+pt:{inv:(i,a,d)=>`a fatura ${i} (${a}), com vencimento em ${d}`,pay:'Pague ou veja a fatura aqui:',
+ s1:n=>`Lembrete: fatura ${n}`,b1:(c,h,n,L,me)=>`Olá ${c},\n\nUm lembrete amigável: ${h} está vencida há ${n} dia(s). Pode ter passado despercebida, por isso escrevo.${L}\n\nSe já pagou, obrigado e por favor ignore esta mensagem.\n\nAbraço,\n${me}`,
+ s2:(n,d)=>`Fatura em atraso ${n}: ${d} dias`,b2:(c,h,n,L,me,a)=>`Olá ${c},\n\nEstou a acompanhar ${h}. Está vencida há ${n} dias. Por favor faça o pagamento de ${a} nos próximos 3 dias úteis ou informe a data em que vai pagar.${L}\n\nObrigado,\n${me}`,
+ s3:n=>`Aviso final: fatura ${n}`,b3:(c,h,n,L,me,a)=>`Prezado(a) ${c},\n\nEste é um aviso final sobre ${h}, vencida há ${n} dias. Se o pagamento de ${a} não for recebido em 7 dias, terei de suspender o trabalho e cobrar o valor por vias formais.${L}\n\nPor favor responda hoje para confirmar o pagamento.\n\nAtenciosamente,\n${me}`,
+ s4:n=>`Notificação formal de cobrança: fatura ${n}`,b4:(c,h,n,L,me,a,i,dt)=>`${dt}\n\nPara: ${c}\nDe: ${me}\n\nAssunto: Cobrança de ${a}, fatura ${i}\n\nNossos registros mostram que a fatura acima, vencida em ${h}, continua em aberto após ${n} dias e lembretes anteriores. Exigimos o pagamento integral em 10 dias a contar desta carta. Caso contrário, reservamo-nos o direito de cobrar juros ou custos permitidos por lei e iniciar medidas de cobrança, incluindo ações de pequenas causas quando disponíveis.${L}\n\nTrate esta carta como notificação formal.\n\n${me}\n\n(Apenas modelo. Verifique as regras do local onde você e seu cliente estão.)`},
+fr:{inv:(i,a,d)=>`la facture ${i} (${a}), échue le ${d}`,pay:'Payer ou consulter la facture ici :',
+ s1:n=>`Rappel : facture ${n}`,b1:(c,h,n,L,me)=>`Bonjour ${c},\n\nPetit rappel : ${h} est en retard de ${n} jour(s). Elle a peut-être été oubliée, d'où ce message.${L}\n\nSi vous avez déjà payé, merci et veuillez ignorer ce message.\n\nCordialement,\n${me}`,
+ s2:(n,d)=>`Facture en retard ${n} : ${d} jours`,b2:(c,h,n,L,me,a)=>`Bonjour ${c},\n\nJe reviens vers vous au sujet de ${h}. Elle est en retard de ${n} jours. Merci de régler ${a} dans les 3 jours ouvrés ou de m'indiquer la date de paiement.${L}\n\nMerci,\n${me}`,
+ s3:n=>`Dernier avis : facture ${n}`,b3:(c,h,n,L,me,a)=>`Madame, Monsieur ${c},\n\nCeci est un dernier avis concernant ${h}, en retard de ${n} jours. Sans réception de ${a} sous 7 jours, je devrai suspendre mon travail et recouvrer la somme par les voies formelles.${L}\n\nMerci de répondre aujourd'hui pour confirmer le paiement.\n\nCordialement,\n${me}`,
+ s4:n=>`Mise en demeure de payer : facture ${n}`,b4:(c,h,n,L,me,a,i,dt)=>`${dt}\n\nÀ : ${c}\nDe : ${me}\n\nObjet : Mise en demeure de payer ${a}, facture ${i}\n\nNos registres indiquent que la facture ci-dessus, échue le ${h}, reste impayée après ${n} jours et plusieurs rappels. Nous exigeons le paiement intégral sous 10 jours à compter de ce courrier. À défaut, nous nous réservons le droit d'ajouter les intérêts ou frais permis par la loi et d'engager une procédure de recouvrement.${L}\n\nVeuillez considérer ce courrier comme une notification formelle.\n\n${me}\n\n(Modèle uniquement. Vérifiez les règles applicables là où vous et votre client êtes établis.)`}};
+function text(i,s){const n=days(i.due),g=T[i.lang||'en'],L=i.link?`\n${g.pay} ${i.link}`:'';const a=money(i);const h=g.inv(i.num,a,i.due),dt=new Date().toISOString().slice(0,10);
+if(s===1)return{s:g.s1(i.num),b:g.b1(i.client,h,n,L,i.me)};
+if(s===2)return{s:g.s2(i.num,n),b:g.b2(i.client,h,n,L,i.me,a)};
+if(s===3)return{s:g.s3(i.num),b:g.b3(i.client,h,n,L,i.me,a)};
+return{s:g.s4(i.num),b:g.b4(i.client,i.due,n,L,i.me,a,i.num,dt)}}
 function show(id){const i=inv.find(x=>x.id===id);const s=Math.max(1,stage(i));const t=text(i,Math.min(s,4));
-$('dt').textContent=`${SN[Math.min(s,4)]} message for ${i.client}`;$('db').textContent=t.b;
-$('mail').href=`mailto:${encodeURIComponent(i.email||'')}?subject=${encodeURIComponent(t.s)}&body=${encodeURIComponent(t.b)}`;
+$('dt').textContent=`${SN[Math.min(s,4)]} message for ${i.client}`;$('db').textContent=t.b;$('db').dir=(i.lang==='ar')?'rtl':'ltr';
+$('mail').href=`mailto:${i.email||''}?subject=${encodeURIComponent(t.s)}&body=${encodeURIComponent(t.b)}`;
 $('wa').href=i.phone?`https://wa.me/${i.phone.replace(/\D/g,'')}?text=${encodeURIComponent(t.b)}`:'#';$('wa').style.display=i.phone?'':'none';
 $('cp').onclick=()=>{navigator.clipboard.writeText(t.b);$('cp').textContent='Copied'};$('cp').textContent='Copy text';
 $('mail').onclick=()=>track('open_mail');$('wa').onclick=()=>track('open_whatsapp');
@@ -96,9 +121,9 @@ c.append(p,' ',d);r.append(tr)});
 $('tot').textContent=inv.length?`Unpaid total (mixed currencies not converted): ${owed.toFixed(2)}`:'No invoices yet.'}
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 $('f').onsubmit=e=>{e.preventDefault();
-if(inv.filter(x=>!x.paid).length>=3){$('warn').innerHTML='Free plan limit: 3 open invoices. Mark one paid or <a href="#pricing">join the Pro waitlist</a>.';track('hit_limit');return}
+if(inv.filter(x=>!x.paid).length>=5){$('warn').innerHTML='Free plan limit: 5 open invoices. Mark one paid or <a href="#pricing">join the Pro waitlist</a>.';track('hit_limit');return}
 $('warn').textContent='';
-inv.push({id:Date.now()+''+Math.random(),client:$('client').value,email:$('email').value,phone:$('phone').value,num:$('num').value,amt:$('amt').value,cur:$('cur').value||'USD',due:$('due').value,link:$('link').value,me:$('me').value,paid:false});
+inv.push({id:Date.now()+''+Math.random(),client:$('client').value,email:$('email').value,phone:$('phone').value,num:$('num').value,amt:$('amt').value,cur:$('cur').value||'USD',due:$('due').value,link:$('link').value,me:$('me').value,lang:$('lang').value,paid:false});
 save();track('add_invoice');e.target.reset();$('cur').value='USD';$('me').value=localStorage.getItem('ic_me')||'';render()};
 $('me').value=localStorage.getItem('ic_me')||'';$('me').onchange=()=>localStorage.setItem('ic_me',$('me').value);
 function wl(plan){track('waitlist_'+plan);alert('The '+plan+' waitlist form is opening shortly. Please check back in a day. The free tool works now.')}
