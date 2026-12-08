@@ -7,6 +7,7 @@ export const GLOBAL_REMINDER_CAP = 200; // Brevo free = 300 sends/day total; kee
 export const PER_RECIPIENT_DAILY = 2; // max emails to one address per 24h across all users
 export const STAGE_DAYS = [0, 3, 7, 14]; // days after due date for stages 1..4
 const DAY = 86400;
+export const MAX_INVOICE_JSON = 8000;
 const now = () => Math.floor(Date.now() / 1000);
 const enc = new TextEncoder();
 
@@ -20,16 +21,24 @@ const rand = () => {
 };
 const validEmail = e => typeof e === 'string' && e.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 
-function cors(env, extra = {}) {
+// CORS: exact allow-list from ALLOWED_ORIGIN (comma separated). Fails closed: if it is
+// unset or the request Origin is not listed, no allow-origin header is sent.
+function allowedOrigin(env, req) {
+  const list = String(env.ALLOWED_ORIGIN || '').split(',').map(x => x.trim()).filter(x => x && x !== '*');
+  const origin = req && req.headers ? req.headers.get('origin') : null;
+  return origin && list.includes(origin) ? origin : null;
+}
+function cors(env, extra = {}, req = null) {
+  const o = allowedOrigin(env, req);
   return {
-    'access-control-allow-origin': env.ALLOWED_ORIGIN || '*',
+    ...(o ? { 'access-control-allow-origin': o, vary: 'origin' } : {}),
     'access-control-allow-headers': 'authorization,content-type',
     'access-control-allow-methods': 'GET,POST,PUT,DELETE,OPTIONS',
     ...extra,
   };
 }
 const json = (env, data, status = 200) =>
-  new Response(JSON.stringify(data), { status, headers: cors(env, { 'content-type': 'application/json' }) });
+  new Response(JSON.stringify(data), { status, headers: cors(env, { 'content-type': 'application/json' }, env.__req) });
 
 export async function sendEmail(env, to, subject, text) {
   if (!env.BREVO_API_KEY) return { ok: false, error: 'no_provider' };
@@ -44,8 +53,12 @@ export async function sendEmail(env, to, subject, text) {
   return { ok: r.ok, status: r.status };
 }
 
+function secret(env) {
+  if (typeof env.UNSUB_SECRET !== 'string' || env.UNSUB_SECRET.length < 16) throw new Error('missing_unsub_secret');
+  return env.UNSUB_SECRET;
+}
 async function hmac(env, msg) {
-  const k = await crypto.subtle.importKey('raw', enc.encode(env.UNSUB_SECRET || 'dev-secret'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const k = await crypto.subtle.importKey('raw', enc.encode(secret(env)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const b = await crypto.subtle.sign('HMAC', k, enc.encode(msg));
   return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('').slice(0, 32);
 }
@@ -54,9 +67,11 @@ export async function unsubLink(env, to) {
 }
 async function unsubscribe(url, env) {
   const e = (url.searchParams.get('e') || '').toLowerCase(), sig = url.searchParams.get('s') || '';
-  if (!validEmail(e) || sig !== await hmac(env, 'unsub:' + e)) return new Response('Invalid link', { status: 400 });
+  let expect;
+  try { expect = await hmac(env, 'unsub:' + e); } catch { return new Response('Unavailable', { status: 503 }); }
+  if (!validEmail(e) || sig !== expect) return new Response('Invalid link', { status: 400 });
   await env.DB.prepare('INSERT OR IGNORE INTO suppressed(email,created_at) VALUES(?,?)').bind(e, now()).run();
-  await env.DB.prepare("UPDATE reminders SET status='cancelled' WHERE status='pending' AND invoice_id IN (SELECT id FROM invoices WHERE client_email=?)").bind(e).run();
+  await env.DB.prepare("UPDATE reminders SET status='cancelled' WHERE status='pending' AND EXISTS (SELECT 1 FROM invoices i WHERE i.user_id=reminders.user_id AND i.id=reminders.invoice_id AND lower(i.client_email)=?)").bind(e).run();
   return new Response('You will not get more payment reminders from Unpaidly at this address.', { status: 200, headers: { 'content-type': 'text/plain; charset=utf-8' } });
 }
 
@@ -120,7 +135,10 @@ async function syncInvoices(req, env, user) {
     const isNew = !cur || cur.deleted;
     // Free limit matches the app: 5 open (unpaid) invoices
     if (isNew && !inv.deleted && !inv.paid && user.plan === 'free' && count >= FREE_INVOICE_LIMIT) { rejected.push(inv.id); continue; }
-    const data = JSON.stringify(inv).slice(0, 8000);
+    const data = JSON.stringify(inv);
+    if (data.length > MAX_INVOICE_JSON) { rejected.push(inv.id); continue; } // never store truncated JSON
+    if (inv.due != null && inv.due !== '' && !(typeof inv.due === 'string' && Number.isFinite(new Date(inv.due).getTime()))) { rejected.push(inv.id); continue; }
+    if (inv.updatedAt != null && !Number.isFinite(Number(inv.updatedAt))) { rejected.push(inv.id); continue; }
     const due = inv.due ? Math.floor(new Date(inv.due).getTime() / 1000) || null : null;
     const ce = validEmail(inv.clientEmail) ? inv.clientEmail : null;
     await env.DB.prepare(
@@ -179,10 +197,12 @@ export function reminderText(stage, d) {
 }
 
 export async function runDueReminders(env, limit = 50) {
+  try { secret(env); } catch { return { sent: 0, failed: 0, skipped: 0, deferred: 0, error: 'missing_unsub_secret' }; }
   const due = await env.DB.prepare(
     "SELECT r.*, i.data, i.client_email, i.paid, i.deleted, u.plan FROM reminders r JOIN invoices i ON i.user_id=r.user_id AND i.id=r.invoice_id JOIN users u ON u.id=r.user_id WHERE r.status='pending' AND r.send_at<=? ORDER BY r.send_at LIMIT ?"
   ).bind(now(), limit).all();
   let sent = 0, failed = 0, skipped = 0, deferred = 0;
+  try { secret(env); } catch { return { sent, failed, skipped, deferred, error: 'missing_unsub_secret' }; }
   const since = now() - DAY;
   const globalCap = Number(env.GLOBAL_REMINDER_CAP) || GLOBAL_REMINDER_CAP;
   let globalSent = (await env.DB.prepare('SELECT COUNT(*) c FROM sent_log WHERE ts>?').bind(since).first()).c;
@@ -222,9 +242,10 @@ async function deleteAccount(env, user) {
   return json(env, { deleted: true });
 }
 
-export async function handle(req, env) {
+export async function handle(req, env0) {
+  const env = Object.create(env0); env.__req = req; // per-request view, keeps the caller's env untouched
   const url = new URL(req.url);
-  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(env) });
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors(env, {}, req) });
   const p = url.pathname;
   try {
     if (p === '/u' && req.method === 'GET') return unsubscribe(url, env);
