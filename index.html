@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Invoice Chaser - get paid on time without the awkward emails</title>
+<meta name="description" content="Escalating payment reminders for freelancers: friendly, firm, final notice and a demand letter. Free for 3 open invoices.">
+<style>
+:root{--bg:#0f172a;--card:#fff;--ink:#0f172a;--mut:#64748b;--acc:#16a34a;--warn:#d97706;--bad:#dc2626}
+*{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui,Segoe UI,Roboto,sans-serif;color:var(--ink);background:#f1f5f9}
+header{background:var(--bg);color:#fff;padding:56px 20px;text-align:center}
+header h1{margin:0 0 10px;font-size:2.2rem}header p{max-width:620px;margin:0 auto 20px;color:#cbd5e1}
+.btn{display:inline-block;background:var(--acc);color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:1rem;cursor:pointer;text-decoration:none}
+.btn.sec{background:#e2e8f0;color:var(--ink)}.btn.sm{padding:5px 10px;font-size:.85rem}
+main{max-width:980px;margin:0 auto;padding:20px}
+section{background:var(--card);border-radius:12px;padding:20px;margin:18px 0;box-shadow:0 1px 3px #0001}
+h2{margin-top:0}.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+.plan{border:1px solid #e2e8f0;border-radius:10px;padding:16px}.plan.hi{border:2px solid var(--acc)}
+.price{font-size:1.8rem;font-weight:700}
+form{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+input,select,textarea{padding:8px;border:1px solid #cbd5e1;border-radius:6px;font:inherit;width:100%}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border-bottom:1px solid #e2e8f0;vertical-align:top}
+.tag{padding:2px 8px;border-radius:99px;font-size:.8rem;color:#fff}
+.s0{background:#64748b}.s1{background:var(--acc)}.s2{background:var(--warn)}.s3{background:var(--bad)}.s4{background:#7f1d1d}.paid{background:#0369a1}
+.msg{white-space:pre-wrap;background:#f8fafc;border:1px solid #e2e8f0;padding:12px;border-radius:8px}
+.small{color:var(--mut);font-size:.88rem}
+footer{text-align:center;color:var(--mut);padding:30px}
+dialog{border:0;border-radius:12px;max-width:640px;width:92%;padding:20px}
+</style></head><body>
+<header><h1>Get paid on time. Without the awkward emails.</h1>
+<p>Invoice Chaser writes the follow-up for you: friendly, firm, final notice, then a demand letter. You send it in one click by email or WhatsApp. Works with any invoice, any currency.</p>
+<a class="btn" href="#app">Try it free, no signup</a></header>
+<main>
+<section id="app"><h2>Your invoices</h2>
+<p class="small">Free plan: up to 3 open invoices. Data stays in your browser on this device. Nothing is uploaded.</p>
+<form id="f">
+<input id="client" placeholder="Client name" required>
+<input id="email" type="email" placeholder="Client email">
+<input id="phone" placeholder="WhatsApp number (e.g. 9715...)">
+<input id="num" placeholder="Invoice no." required>
+<input id="amt" type="number" step="0.01" min="0" placeholder="Amount" required>
+<input id="cur" placeholder="Currency" value="USD" maxlength="5">
+<input id="due" type="date" required>
+<input id="link" placeholder="Payment/invoice link (optional)">
+<input id="me" placeholder="Your name / business" required>
+<button class="btn" type="submit">Add invoice</button></form>
+<div id="warn" class="small" style="color:var(--bad)"></div>
+<div style="overflow:auto"><table><thead><tr><th>Client</th><th>Invoice</th><th>Amount</th><th>Due</th><th>Stage</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+<p id="tot" class="small"></p>
+</section>
+<section><h2>How the escalation works</h2><div class="grid">
+<div><b>Day +1: Friendly</b><br>A light nudge. Most late invoices are just forgotten.</div>
+<div><b>Day +7: Firm</b><br>Clear amount, clear date, clear next step.</div>
+<div><b>Day +14: Final notice</b><br>States what happens if unpaid.</div>
+<div><b>Day +30: Demand letter</b><br>A formal letter you can send or keep as a record.</div></div>
+<p class="small">The app tells you which stage each invoice is in today. You choose when to send. Nothing is sent automatically in this version.</p></section>
+<section id="pricing"><h2>Pricing</h2><div class="grid">
+<div class="plan"><b>Free</b><div class="price">$0</div>3 open invoices<br>All four message stages<br>Email and WhatsApp links<br><br><a class="btn sec" href="#app">Use it now</a></div>
+<div class="plan hi"><b>Pro</b><div class="price">$9<span class="small">/mo</span></div>Unlimited invoices<br>Automatic scheduled sending<br>Sync across devices<br>Your own wording and logo<br><br><a class="btn" href="#" onclick="wl('Pro');return false">Join the Pro waitlist</a></div>
+<div class="plan"><b>Studio</b><div class="price">$19<span class="small">/mo</span></div>Everything in Pro<br>Team members<br>Bulk CSV import<br>Client payment-history view<br><br><a class="btn sec" href="#" onclick="wl('Studio');return false">Join the Studio waitlist</a></div></div>
+<p class="small">Pro and Studio are not on sale yet. The waitlist tells us whether to build them. For comparison: Invoice Ninja Pro is $14/mo and InvoiceSherpa starts at $49/mo (their public pricing pages, Dec 2026).</p></section>
+</main>
+<footer>Invoice Chaser &middot; messages are templates, not legal advice.</footer>
+<dialog id="dlg"><h3 id="dt"></h3><div id="db" class="msg"></div><p>
+<a class="btn sm" id="mail" href="#">Open in email app</a> <a class="btn sm" id="wa" href="#" target="_blank" rel="noopener">Send on WhatsApp</a> <button class="btn sm sec" id="cp">Copy text</button> <button class="btn sm sec" onclick="dlg.close()">Close</button></p></dialog>
+<script>
+const $=id=>document.getElementById(id);const KEY='ic_invoices_v1';
+let inv=JSON.parse(localStorage.getItem(KEY)||'[]');
+const save=()=>localStorage.setItem(KEY,JSON.stringify(inv));
+const days=d=>Math.floor((Date.now()-new Date(d+'T00:00:00').getTime())/864e5);
+const stage=i=>{if(i.paid)return 5;const n=days(i.due);return n<1?0:n<7?1:n<14?2:n<30?3:4};
+const SN=['Not due yet','Friendly','Firm','Final notice','Demand letter','Paid'];
+const SC=['s0','s1','s2','s3','s4','paid'];
+const money=i=>i.cur.toUpperCase()+' '+Number(i.amt).toFixed(2);
+function track(ev){try{const k='ic_events';const e=JSON.parse(localStorage.getItem(k)||'{}');e[ev]=(e[ev]||0)+1;localStorage.setItem(k,JSON.stringify(e))}catch(_){}}
+function text(i,s){const n=days(i.due),L=i.link?`\nPay or view the invoice here: ${i.link}`:'';
+const head=`Invoice ${i.num} (${money(i)}), due ${i.due}`;
+const t={
+1:{s:`Quick reminder: invoice ${i.num}`,b:`Hi ${i.client},\n\nA friendly reminder that ${head} is now ${n} day(s) past due. It may have slipped through, so I'm sending a note in case.${L}\n\nIf you've already paid, thank you and please ignore this.\n\nBest,\n${i.me}`},
+2:{s:`Overdue: invoice ${i.num}, ${n} days`,b:`Hi ${i.client},\n\nI'm following up on ${head}. It is now ${n} days overdue. Please arrange payment of ${money(i)} within the next 3 business days, or reply with the date you will pay.${L}\n\nThank you,\n${i.me}`},
+3:{s:`Final notice: invoice ${i.num}`,b:`Dear ${i.client},\n\nThis is a final notice for ${head}, now ${n} days overdue. Unless payment of ${money(i)} is received within 7 days, I will have to stop further work and pursue the amount through formal channels.${L}\n\nPlease reply today to confirm payment.\n\nRegards,\n${i.me}`},
+4:{s:`Formal demand for payment: invoice ${i.num}`,b:`${new Date().toISOString().slice(0,10)}\n\nTo: ${i.client}\nFrom: ${i.me}\n\nRe: Demand for payment of ${money(i)}, invoice ${i.num}\n\nOur records show the above invoice, due ${i.due}, remains unpaid after ${n} days and after earlier reminders. We demand payment in full within 10 days of this letter. If payment is not received, we reserve the right to add any interest or costs allowed by law and to start recovery proceedings, including small-claims action where available.${L}\n\nPlease treat this as formal notice.\n\n${i.me}\n\n(Template only. Check the rules where you and your client are based.)`}}[s];return t}
+function show(id){const i=inv.find(x=>x.id===id);const s=Math.max(1,stage(i));const t=text(i,Math.min(s,4));
+$('dt').textContent=`${SN[Math.min(s,4)]} message for ${i.client}`;$('db').textContent=t.b;
+$('mail').href=`mailto:${encodeURIComponent(i.email||'')}?subject=${encodeURIComponent(t.s)}&body=${encodeURIComponent(t.b)}`;
+$('wa').href=i.phone?`https://wa.me/${i.phone.replace(/\D/g,'')}?text=${encodeURIComponent(t.b)}`:'#';$('wa').style.display=i.phone?'':'none';
+$('cp').onclick=()=>{navigator.clipboard.writeText(t.b);$('cp').textContent='Copied'};$('cp').textContent='Copy text';
+$('mail').onclick=()=>track('open_mail');$('wa').onclick=()=>track('open_whatsapp');
+track('view_message');dlg.showModal()}
+function render(){const r=$('rows');r.innerHTML='';let owed=0;
+inv.forEach(i=>{const s=stage(i);if(!i.paid)owed+=Number(i.amt);
+const tr=document.createElement('tr');
+tr.innerHTML=`<td>${esc(i.client)}</td><td>${esc(i.num)}</td><td>${esc(money(i))}</td><td>${i.due}</td><td><span class="tag ${SC[s]}">${SN[s]}</span></td><td></td>`;
+const c=tr.lastChild;
+if(!i.paid&&s>0){const b=document.createElement('button');b.className='btn sm';b.textContent='Message';b.onclick=()=>show(i.id);c.append(b,' ')}
+const p=document.createElement('button');p.className='btn sm sec';p.textContent=i.paid?'Undo paid':'Mark paid';p.onclick=()=>{i.paid=!i.paid;save();render()};
+const d=document.createElement('button');d.className='btn sm sec';d.textContent='Delete';d.onclick=()=>{inv=inv.filter(x=>x!==i);save();render()};
+c.append(p,' ',d);r.append(tr)});
+$('tot').textContent=inv.length?`Unpaid total (mixed currencies not converted): ${owed.toFixed(2)}`:'No invoices yet.'}
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+$('f').onsubmit=e=>{e.preventDefault();
+if(inv.filter(x=>!x.paid).length>=3){$('warn').innerHTML='Free plan limit: 3 open invoices. Mark one paid or <a href="#pricing">join the Pro waitlist</a>.';track('hit_limit');return}
+$('warn').textContent='';
+inv.push({id:Date.now()+''+Math.random(),client:$('client').value,email:$('email').value,phone:$('phone').value,num:$('num').value,amt:$('amt').value,cur:$('cur').value||'USD',due:$('due').value,link:$('link').value,me:$('me').value,paid:false});
+save();track('add_invoice');e.target.reset();$('cur').value='USD';$('me').value=localStorage.getItem('ic_me')||'';render()};
+$('me').value=localStorage.getItem('ic_me')||'';$('me').onchange=()=>localStorage.setItem('ic_me',$('me').value);
+function wl(plan){track('waitlist_'+plan);alert('The '+plan+' waitlist form is opening shortly. Please check back in a day. The free tool works now.')}
+render();
+</script></body></html>
