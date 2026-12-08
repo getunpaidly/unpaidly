@@ -91,14 +91,58 @@ test('scheduler sends due reminders once, skips paid, retries failures then give
   assert.ok(r1.sent >= 1); assert.equal(sent[0].to[0].email, 'bob@x.com');
   assert.match(sent[0].textContent, /Pay here: https:\/\/pay\/x/);
   const r2 = await runDueReminders(e); assert.equal(r2.sent, 0); // no double send
-  // failure path
-  await call(e, 'POST', '/api/invoices/a/schedule', null, session);
+  // failure path (second invoice, so the first one's sent stage stays untouched)
+  await call(e, 'POST', '/api/invoices/sync', { invoices: [{ ...inv, id: 'f', num: 'F1', clientEmail: 'fail@x.com', updatedAt: 6 }] }, session);
+  await call(e, 'POST', '/api/invoices/f/schedule', null, session);
   globalThis.__failMail = true;
-  const f = await runDueReminders(e); assert.ok(f.failed >= 1);
-  e.DB.raw.exec('UPDATE reminders SET send_at=0');
-  await runDueReminders(e); e.DB.raw.exec('UPDATE reminders SET send_at=0'); await runDueReminders(e);
-  globalThis.__failMail = false;
+  try {
+    const f = await runDueReminders(e); assert.ok(f.failed >= 1);
+    e.DB.raw.exec('UPDATE reminders SET send_at=0');
+    await runDueReminders(e); e.DB.raw.exec('UPDATE reminders SET send_at=0'); await runDueReminders(e);
+  } finally { globalThis.__failMail = false; }
   assert.ok(e.DB.raw.prepare("SELECT COUNT(*) c FROM reminders WHERE status='failed'").get().c >= 1);
+});
+
+test('REGRESSION: rescheduling after the current stage was sent does not create or send it again', async () => {
+  const e = env(); const { session } = await login(e);
+  await call(e, 'POST', '/api/invoices/sync', { invoices: [{ id: 'r', num: 'R1', amt: 5, cur: 'USD', client: 'Bob', clientEmail: 'bob@x.com', due: '2020-01-01', updatedAt: 5 }] }, session);
+  assert.equal((await call(e, 'POST', '/api/invoices/r/schedule', null, session)).body.scheduled, 1);
+  sent.length = 0; assert.equal((await runDueReminders(e)).sent, 1);
+  const stageSent = e.DB.raw.prepare("SELECT stage FROM reminders WHERE status='sent'").get().stage;
+  // reschedule: same stage must not be inserted again
+  assert.equal((await call(e, 'POST', '/api/invoices/r/schedule', null, session)).body.scheduled, 0);
+  assert.equal(e.DB.raw.prepare("SELECT COUNT(*) c FROM reminders WHERE invoice_id='r' AND stage=?").get(stageSent).c, 1);
+  sent.length = 0; assert.equal((await runDueReminders(e)).sent, 0); assert.equal(sent.length, 0);
+});
+
+test('REGRESSION: rescheduling after an earlier stage was sent keeps future stages and skips the sent one', async () => {
+  const e = env(); const { session } = await login(e);
+  const due = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10); // 2 days late: stage 1 past, stages 2..4 future
+  await call(e, 'POST', '/api/invoices/sync', { invoices: [{ id: 'q', num: 'Q1', amt: 5, cur: 'USD', client: 'Bob', clientEmail: 'bob@x.com', due, updatedAt: 5 }] }, session);
+  const first = await call(e, 'POST', '/api/invoices/q/schedule', null, session);
+  assert.equal(first.body.scheduled, 4); // stage 1 now + stages 2, 3, 4 in the future
+  sent.length = 0; assert.equal((await runDueReminders(e)).sent, 1); // only stage 1 is due
+  const again = await call(e, 'POST', '/api/invoices/q/schedule', null, session);
+  assert.equal(again.body.scheduled, 3); // stage 1 not recreated, stages 2..4 rescheduled
+  const rows = e.DB.raw.prepare("SELECT stage, status FROM reminders WHERE invoice_id='q' ORDER BY stage, id").all();
+  assert.equal(rows.filter(r => r.stage === 1).length, 1);
+  assert.deepEqual(rows.filter(r => r.status === 'pending').map(r => r.stage), [2, 3, 4]);
+  sent.length = 0; assert.equal((await runDueReminders(e)).sent, 0);
+});
+
+test('Stage names, days and text match the app (Friendly +1, Firm +7, Final notice +14, Formal request +30)', async () => {
+  const { STAGE_DAYS, STAGE_NAMES } = await import('../src/index.js');
+  assert.deepEqual(STAGE_DAYS, [1, 7, 14, 30]);
+  assert.deepEqual(STAGE_NAMES, ['Friendly', 'Firm', 'Final notice', 'Formal request']);
+  const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
+  for (const [d, n] of [[1, 'Friendly'], [7, 'Firm'], [14, 'Final notice'], [30, 'Formal request']]) assert.ok(html.includes(`['Day +${d}: ${n}'`), `index.html lacks Day +${d}: ${n}`);
+  const e = env(); const { session } = await login(e);
+  await call(e, 'POST', '/api/invoices/sync', { invoices: [{ id: 's4', num: 'S4', amt: 9, cur: 'USD', client: 'Bob', clientEmail: 'bob@x.com', due: '2020-01-01', updatedAt: 5 }] }, session);
+  await call(e, 'POST', '/api/invoices/s4/schedule', null, session);
+  sent.length = 0; await runDueReminders(e);
+  assert.equal(sent[0].subject, 'Formal payment request: invoice S4');
+  assert.match(sent[0].textContent, /within 14 days/);
+  assert.equal(reminderText(4, { num: 'S4' }).includes('final notice'), false);
 });
 
 test('schedule refuses missing client email and paid invoices', async () => {
