@@ -26,7 +26,7 @@ globalThis.fetch = async (u, init) => {
   if (String(u).includes('brevo')) { const b = JSON.parse(init.body); sent.push(b); return { ok: !globalThis.__failMail, status: globalThis.__failMail ? 500 : 201 }; }
   return realFetch(u, init);
 };
-const env = () => ({ DB: makeDB(), BREVO_API_KEY: 'k', FROM_EMAIL: 'a@b.co', APP_URL: 'https://x/#', ALLOWED_ORIGIN: 'https://x' });
+const env = () => ({ DB: makeDB(), BREVO_API_KEY: 'k', FROM_EMAIL: 'a@b.co', APP_URL: 'https://x/#', ALLOWED_ORIGIN: 'https://x', UNSUB_SECRET: 'test-secret-0123456789' });
 const call = (e, method, path, body, tok) => handle(new Request('https://api' + path, {
   method, headers: { 'content-type': 'application/json', ...(tok ? { authorization: 'Bearer ' + tok } : {}) },
   body: body ? JSON.stringify(body) : undefined }), e).then(async r => ({ status: r.status, body: await r.json().catch(() => null) }));
@@ -121,7 +121,7 @@ test('reminder text escalates', () => {
 
 test('per-user daily cap defers, per-recipient cap defers, unsubscribe stops and blocks', async () => {
   const { DAILY_CAP, PER_RECIPIENT_DAILY, unsubLink } = await import('../src/index.js');
-  const e = env(); e.UNSUB_SECRET = 's'; e.API_URL = 'https://api';
+  const e = env(); e.UNSUB_SECRET = 'test-secret-0123456789'; e.API_URL = 'https://api';
   const { session } = await login(e);
   const mk = (id, to) => ({ id, num: id, clientEmail: to, due: '2020-01-01', updatedAt: 5 });
   await call(e, 'POST', '/api/invoices/sync', { invoices: [mk('a', 'x@x.com'), mk('b', 'x@x.com'), mk('c', 'x@x.com'), mk('d', 'y@x.com')] }, session);
@@ -149,4 +149,59 @@ test('global daily cap defers everything', async () => {
   await call(e, 'POST', '/api/invoices/sync', { invoices: [{ id: 'a', clientEmail: 'a@x.com', due: '2020-01-01', updatedAt: 5 }, { id: 'b', clientEmail: 'b@x.com', due: '2020-01-01', updatedAt: 5 }] }, session);
   await call(e, 'POST', '/api/invoices/a/schedule', null, session); await call(e, 'POST', '/api/invoices/b/schedule', null, session);
   sent.length = 0; const r = await runDueReminders(e); assert.equal(r.sent, 1); assert.ok(r.deferred >= 1);
+});
+
+const hdr = (e, origin, method = 'GET', path = '/api/health') => handle(new Request('https://api' + path, { method, headers: origin ? { origin } : {} }), e);
+
+test('CORS: exact allow-list, fails closed when ALLOWED_ORIGIN is unset, never *', async () => {
+  const e = env();
+  assert.equal((await hdr(e, 'https://x')).headers.get('access-control-allow-origin'), 'https://x');
+  assert.equal((await hdr(e, 'https://evil.example')).headers.get('access-control-allow-origin'), null);
+  const open = { ...env(), ALLOWED_ORIGIN: undefined };
+  assert.equal((await hdr(open, 'https://x')).headers.get('access-control-allow-origin'), null);
+  const star = { ...env(), ALLOWED_ORIGIN: '*' };
+  assert.equal((await hdr(star, 'https://x')).headers.get('access-control-allow-origin'), null);
+  assert.equal((await hdr(e, 'https://x', 'OPTIONS')).status, 204);
+});
+
+test('missing UNSUB_SECRET: no reminder is sent and unsubscribe is refused (no default key)', async () => {
+  const e = env(); const { session } = await login(e);
+  await call(e, 'POST', '/api/invoices/sync', { invoices: [{ id: 'a', num: 'A', amt: 1, cur: 'USD', client: 'B', clientEmail: 'b@x.com', due: '2020-01-01', updatedAt: 5 }] }, session);
+  await call(e, 'POST', '/api/invoices/a/schedule', null, session);
+  sent.length = 0;
+  const bare = { ...e, UNSUB_SECRET: undefined };
+  const r = await runDueReminders(bare);
+  assert.equal(r.error, 'missing_unsub_secret'); assert.equal(sent.length, 0);
+  const short = { ...e, UNSUB_SECRET: 'dev-secret' };
+  assert.equal((await runDueReminders(short)).error, 'missing_unsub_secret');
+  const u = await handle(new Request('https://api/u?e=b%40x.com&s=abc'), bare);
+  assert.equal(u.status, 503);
+});
+
+test('unsubscribe cancels only reminders for invoices sent to that address, per user (same invoice id for two users)', async () => {
+  const e = env();
+  const a = await login(e, 'a@x.com'); const b = await login(e, 'b@x.com');
+  const inv = to => ({ id: 'same-id', num: 'N', amt: 1, cur: 'USD', client: 'C', clientEmail: to, due: '2099-01-01', updatedAt: 5 });
+  await call(e, 'POST', '/api/invoices/sync', { invoices: [inv('victim@x.com')] }, a.session);
+  await call(e, 'POST', '/api/invoices/sync', { invoices: [inv('other@x.com')] }, b.session);
+  await call(e, 'POST', '/api/invoices/same-id/schedule', null, a.session);
+  await call(e, 'POST', '/api/invoices/same-id/schedule', null, b.session);
+  const { unsubLink } = await import('../src/index.js');
+  const link = (await unsubLink(e, 'victim@x.com')).replace('/u?', 'https://api/u?');
+  assert.equal((await handle(new Request(link), e)).status, 200);
+  const rows = e.DB.raw.prepare("SELECT u.email, r.status FROM reminders r JOIN users u ON u.id=r.user_id").all();
+  assert.ok(rows.filter(x => x.email === 'a@x.com').every(x => x.status === 'cancelled'));
+  assert.ok(rows.filter(x => x.email === 'b@x.com').every(x => x.status === 'pending'));
+});
+
+test('sync rejects oversized or malformed invoices instead of storing truncated JSON', async () => {
+  const e = env(); const { session } = await login(e);
+  const big = { id: 'big', num: 'N', amt: 1, cur: 'USD', client: 'C', notes: 'x'.repeat(9000), updatedAt: 5 };
+  const badDue = { id: 'bd', num: 'N', amt: 1, cur: 'USD', client: 'C', due: 'not-a-date', updatedAt: 5 };
+  const ok = { id: 'ok', num: 'N', amt: 1, cur: 'USD', client: 'C', due: '2099-01-01', updatedAt: 5 };
+  const r = await call(e, 'POST', '/api/invoices/sync', { invoices: [big, badDue, ok] }, session);
+  assert.deepEqual(r.body.rejected.sort(), ['bd', 'big']);
+  assert.deepEqual(r.body.invoices.map(x => x.id), ['ok']);
+  const stored = e.DB.raw.prepare('SELECT data FROM invoices').all();
+  for (const row of stored) JSON.parse(row.data);
 });
