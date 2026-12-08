@@ -5,7 +5,9 @@ export const FREE_INVOICE_LIMIT = 5;
 export const DAILY_CAP = { free: 20, pro: 200 }; // reminder emails per user per 24h
 export const GLOBAL_REMINDER_CAP = 200; // Brevo free = 300 sends/day total; keep 100 for sign-in emails
 export const PER_RECIPIENT_DAILY = 2; // max emails to one address per 24h across all users
-export const STAGE_DAYS = [0, 3, 7, 14]; // days after due date for stages 1..4
+// Same ladder as the app (index.html): Friendly day +1, Firm +7, Final notice +14, Formal request +30.
+export const STAGE_DAYS = [1, 7, 14, 30]; // days after due date for stages 1..4
+export const STAGE_NAMES = ['Friendly', 'Firm', 'Final notice', 'Formal request'];
 const DAY = 86400;
 export const MAX_INVOICE_JSON = 8000;
 const now = () => Math.floor(Date.now() / 1000);
@@ -164,35 +166,39 @@ export async function scheduleInvoice(env, user, invoiceId) {
   if (!inv.client_email) return { status: 400, body: { error: 'no_client_email' } };
   if (inv.paid) return { status: 400, body: { error: 'already_paid' } };
   if (await env.DB.prepare('SELECT 1 x FROM suppressed WHERE email=?').bind(inv.client_email.toLowerCase()).first()) return { status: 400, body: { error: 'recipient_opted_out' } };
+  // Stages already sent for this invoice are never created again; only unsent stages are (re)scheduled.
+  const sentRows = await env.DB.prepare("SELECT stage FROM reminders WHERE user_id=? AND invoice_id=? AND status='sent'").bind(user.id, invoiceId).all();
+  const sentStages = new Set(sentRows.results.map(r => r.stage));
   await env.DB.prepare("UPDATE reminders SET status='cancelled' WHERE user_id=? AND invoice_id=? AND status='pending'").bind(user.id, invoiceId).run();
   const base = inv.due_at || now();
   let n = 0, lastPast = -1;
   for (let i = 0; i < STAGE_DAYS.length; i++) {
     const t = base + STAGE_DAYS[i] * DAY;
     if (t < now()) { lastPast = i; continue; }
+    if (sentStages.has(i + 1)) continue;
     await env.DB.prepare('INSERT INTO reminders(user_id,invoice_id,send_at,stage) VALUES(?,?,?,?)').bind(user.id, invoiceId, t, i + 1).run();
     n++;
   }
-  // Already overdue: send only the latest stage that applies, now (no burst of old stages).
-  if (lastPast >= 0) {
+  // Already overdue: send only the latest stage that applies, now (no burst of old stages),
+  // and only if that stage or a later one was not already sent.
+  if (lastPast >= 0 && ![...sentStages].some(st => st >= lastPast + 1)) {
     await env.DB.prepare('INSERT INTO reminders(user_id,invoice_id,send_at,stage) VALUES(?,?,?,?)').bind(user.id, invoiceId, now(), lastPast + 1).run();
     n++;
   }
   return { status: 200, body: { scheduled: n } };
 }
 
-const SUBJECTS = ['Invoice {n} is due', 'Friendly reminder: invoice {n}', 'Invoice {n} is overdue', 'Final notice: invoice {n}'];
+const SUBJECTS = ['Friendly reminder: invoice {n}', 'Follow-up: invoice {n} is overdue', 'Final notice: invoice {n}', 'Formal payment request: invoice {n}'];
+// Wording mirrors the app's stage texts (en): Friendly, Firm, Final notice, Formal request.
 export function reminderText(stage, d) {
-  const lines = [
-    `Hello ${d.client || ''},`.trim() + '',
-    ['This is a note that the invoice below is now due.',
-     'A quick reminder that the invoice below is still open.',
-     'The invoice below is overdue. Please pay as soon as you can.',
-     'This is the final notice before further steps. Please pay today.'][stage - 1],
-    `Invoice: ${d.num || ''}`, `Amount: ${d.amt || ''} ${d.cur || ''}`.trim(),
-    d.link ? `Pay here: ${d.link}` : '',
-    '', `Thank you,`, d.me || '',
-  ];
+  const amt = `${d.amt || ''} ${d.cur || ''}`.trim();
+  const body = [
+    `A quick reminder that invoice ${d.num || ''} for ${amt} is now overdue.`,
+    `Invoice ${d.num || ''} for ${amt} is overdue. Please pay as soon as you can, or tell me if something is blocking it.`,
+    `This is a final notice for invoice ${d.num || ''} (${amt}). Unless payment is received within 7 days, I will have to take further steps. I would much rather settle this directly.`,
+    `Our records show invoice ${d.num || ''} for ${amt} remains unpaid after earlier reminders. Please pay in full within 14 days of this message, or contact me before then to agree a payment date.`,
+  ][stage - 1];
+  const lines = [`Hello ${d.client || ''},`.replace(/ ,$/, ','), body, d.link ? `Pay here: ${d.link}` : '', '', 'Regards,', d.me || ''];
   return lines.filter((x, i) => x !== '' || i > 3).join('\n');
 }
 
@@ -209,6 +215,7 @@ export async function runDueReminders(env, limit = 50) {
   for (const r of due.results) {
     const cancel = async () => { await env.DB.prepare("UPDATE reminders SET status='cancelled' WHERE id=?").bind(r.id).run(); skipped++; };
     if (r.paid || r.deleted || !r.client_email) { await cancel(); continue; }
+    if (await env.DB.prepare("SELECT 1 x FROM reminders WHERE user_id=? AND invoice_id=? AND stage=? AND status='sent' AND id<>?").bind(r.user_id, r.invoice_id, r.stage, r.id).first()) { await cancel(); continue; } // never send a stage twice
     const to = r.client_email.toLowerCase();
     if (await env.DB.prepare('SELECT 1 x FROM suppressed WHERE email=?').bind(to).first()) { await cancel(); continue; }
     const defer = async () => { await env.DB.prepare('UPDATE reminders SET send_at=? WHERE id=?').bind(now() + 3600, r.id).run(); deferred++; };
