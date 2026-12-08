@@ -1,0 +1,27 @@
+# Unpaidly API contract (v1)
+
+Base: the Worker URL (`API_URL`). JSON in, JSON out. CORS allows only `ALLOWED_ORIGIN`. Auth: `Authorization: Bearer <session>`.
+Times are milliseconds since epoch. Errors: `{ "error": "<code>" }`.
+
+| Route | Auth | Body | Reply |
+|---|---|---|---|
+| GET /api/health | no | | `{ok:true}` |
+| POST /api/auth/request | no | `{email}` | `{ok:true}` always (no account probing). 400 `bad_email`, 429 `rate_limited` (5 per hour per email) |
+| POST /api/auth/verify | no | `{token}` | `{session, plan, email}`. 401 `invalid_or_expired`. Token: single use, 15 min. Session: 30 days |
+| GET /api/me | yes | | `{email, plan}` |
+| POST /api/invoices/sync | yes | `{invoices:[{id, client, clientEmail, phone, num, amt, cur, due, link, me, lang, paid, updatedAt, deleted}]}` max 500 | `{invoices:[...all, with updatedAt, deleted], rejected:[ids], limit}`. Newest `updatedAt` wins per id. Free plan: 5 open (unpaid) invoices, extra new ones come back in `rejected` |
+| POST /api/invoices/:id/schedule | yes | none | `{scheduled:n}`. 400 `no_client_email`, `already_paid`, `recipient_opted_out`. 404 `not_found` |
+| DELETE /api/account | yes | | `{deleted:true}` removes user, invoices, reminders, sessions, send log |
+| GET /u?e=&s= | no | | Recipient opt-out (signed link in every reminder). Adds the address to the suppression list and cancels its pending reminders |
+
+Reminder ladder: stage 1 on the due date, then +3, +7, +14 days. An already-overdue invoice gets only the latest applicable stage now.
+Marking an invoice paid or deleting it cancels pending reminders.
+
+## Abuse limits (all server side)
+- Per user: 20 reminder emails per 24h (free), 200 (pro).
+- Per recipient address: 2 per 24h across all users.
+- Global: 200 reminder emails per 24h (Brevo free allows 300 sends/day in total, the rest is kept for sign-in emails).
+- Over a cap the reminder waits and is retried hourly, it is not dropped.
+- Every reminder carries a signed opt-out link. Opted-out addresses are never emailed and cannot be scheduled.
+- Sign-in emails: 5 per hour per address. Same reply whether or not the address exists.
+- Failed sends retry 3 times, then `failed`.
