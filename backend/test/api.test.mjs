@@ -1,0 +1,152 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
+import { handle, runDueReminders, scheduleInvoice, reminderText, FREE_INVOICE_LIMIT } from '../src/index.js';
+
+// Minimal D1 shim over node:sqlite
+function makeDB() {
+  const db = new DatabaseSync(':memory:');
+  db.exec(readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
+  const prep = sql => {
+    let args = [];
+    const o = {
+      bind: (...a) => { args = a; return o; },
+      run: async () => { db.prepare(sql).run(...args); return {}; },
+      first: async () => db.prepare(sql).get(...args) ?? null,
+      all: async () => ({ results: db.prepare(sql).all(...args) }),
+    };
+    return o;
+  };
+  return { prepare: prep, raw: db };
+}
+const sent = [];
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (u, init) => {
+  if (String(u).includes('brevo')) { const b = JSON.parse(init.body); sent.push(b); return { ok: !globalThis.__failMail, status: globalThis.__failMail ? 500 : 201 }; }
+  return realFetch(u, init);
+};
+const env = () => ({ DB: makeDB(), BREVO_API_KEY: 'k', FROM_EMAIL: 'a@b.co', APP_URL: 'https://x/#', ALLOWED_ORIGIN: 'https://x' });
+const call = (e, method, path, body, tok) => handle(new Request('https://api' + path, {
+  method, headers: { 'content-type': 'application/json', ...(tok ? { authorization: 'Bearer ' + tok } : {}) },
+  body: body ? JSON.stringify(body) : undefined }), e).then(async r => ({ status: r.status, body: await r.json().catch(() => null) }));
+
+async function login(e, email = 'me@x.com') {
+  sent.length = 0;
+  assert.equal((await call(e, 'POST', '/api/auth/request', { email })).status, 200);
+  const token = sent[0].textContent.match(/#login=([0-9a-f]+)/)[1];
+  const v = await call(e, 'POST', '/api/auth/verify', { token });
+  assert.equal(v.status, 200);
+  return { session: v.body.session, token };
+}
+
+test('magic link login works once, rejects reuse and bad email', async () => {
+  const e = env();
+  const { token } = await login(e);
+  assert.equal((await call(e, 'POST', '/api/auth/verify', { token })).status, 401);
+  assert.equal((await call(e, 'POST', '/api/auth/request', { email: 'nope' })).status, 400);
+});
+
+test('stored tokens are hashed, not plain', async () => {
+  const e = env(); const { token, session } = await login(e);
+  const rows = e.DB.raw.prepare('SELECT token_hash FROM login_tokens UNION SELECT token_hash FROM sessions').all().map(r => r.token_hash);
+  assert.ok(!rows.includes(token) && !rows.includes(session));
+});
+
+test('login request is rate limited', async () => {
+  const e = env(); let last;
+  for (let i = 0; i < 7; i++) last = await call(e, 'POST', '/api/auth/request', { email: 'r@x.com' });
+  assert.equal(last.status, 429);
+});
+
+test('unauthorized without session', async () => {
+  assert.equal((await call(env(), 'POST', '/api/invoices/sync', { invoices: [] })).status, 401);
+});
+
+test('sync: newest wins, free plan limit of 5 enforced, paid cancels reminders', async () => {
+  const e = env(); const { session } = await login(e);
+  const mk = i => ({ id: 'i' + i, num: 'N' + i, amt: 10, cur: 'USD', client: 'C', clientEmail: 'c@x.com', due: '2026-01-01', updatedAt: 1000000 + i });
+  const r = await call(e, 'POST', '/api/invoices/sync', { invoices: [1, 2, 3, 4, 5, 6].map(mk) }, session);
+  assert.equal(r.body.invoices.length, FREE_INVOICE_LIMIT);
+  assert.deepEqual(r.body.rejected, ['i6']);
+  // older write ignored
+  await call(e, 'POST', '/api/invoices/sync', { invoices: [{ ...mk(1), amt: 99, updatedAt: 1 }] }, session);
+  const again = await call(e, 'POST', '/api/invoices/sync', { invoices: [] }, session);
+  assert.equal(again.body.invoices.find(x => x.id === 'i1').amt, 10);
+  // schedule then mark paid cancels
+  const s = await call(e, 'POST', '/api/invoices/i1/schedule', null, session);
+  assert.equal(s.status, 200); assert.ok(s.body.scheduled >= 1);
+  await call(e, 'POST', '/api/invoices/sync', { invoices: [{ ...mk(1), paid: true, updatedAt: 9999999999999 }] }, session);
+  const pend = e.DB.raw.prepare("SELECT COUNT(*) c FROM reminders WHERE status='pending'").get().c;
+  assert.equal(pend, 0);
+});
+
+test('scheduler sends due reminders once, skips paid, retries failures then gives up', async () => {
+  const e = env(); const { session } = await login(e);
+  const inv = { id: 'a', num: 'A1', amt: 50, cur: 'EUR', client: 'Bob', clientEmail: 'bob@x.com', link: 'https://pay/x', me: 'Sam', due: '2020-01-01', updatedAt: 5 };
+  await call(e, 'POST', '/api/invoices/sync', { invoices: [inv] }, session);
+  await call(e, 'POST', '/api/invoices/a/schedule', null, session);
+  sent.length = 0;
+  const r1 = await runDueReminders(e);
+  assert.ok(r1.sent >= 1); assert.equal(sent[0].to[0].email, 'bob@x.com');
+  assert.match(sent[0].textContent, /Pay here: https:\/\/pay\/x/);
+  const r2 = await runDueReminders(e); assert.equal(r2.sent, 0); // no double send
+  // failure path
+  await call(e, 'POST', '/api/invoices/a/schedule', null, session);
+  globalThis.__failMail = true;
+  const f = await runDueReminders(e); assert.ok(f.failed >= 1);
+  e.DB.raw.exec('UPDATE reminders SET send_at=0');
+  await runDueReminders(e); e.DB.raw.exec('UPDATE reminders SET send_at=0'); await runDueReminders(e);
+  globalThis.__failMail = false;
+  assert.ok(e.DB.raw.prepare("SELECT COUNT(*) c FROM reminders WHERE status='failed'").get().c >= 1);
+});
+
+test('schedule refuses missing client email and paid invoices', async () => {
+  const e = env(); const { session } = await login(e);
+  await call(e, 'POST', '/api/invoices/sync', { invoices: [{ id: 'n', updatedAt: 5 }, { id: 'p', clientEmail: 'c@x.com', paid: true, updatedAt: 5 }] }, session);
+  assert.equal((await call(e, 'POST', '/api/invoices/n/schedule', null, session)).body.error, 'no_client_email');
+  assert.equal((await call(e, 'POST', '/api/invoices/p/schedule', null, session)).body.error, 'already_paid');
+});
+
+test('account deletion removes everything', async () => {
+  const e = env(); const { session } = await login(e);
+  await call(e, 'POST', '/api/invoices/sync', { invoices: [{ id: 'z', clientEmail: 'c@x.com', updatedAt: 5 }] }, session);
+  assert.equal((await call(e, 'DELETE', '/api/account', null, session)).body.deleted, true);
+  for (const t of ['users', 'invoices', 'sessions', 'reminders']) assert.equal(e.DB.raw.prepare(`SELECT COUNT(*) c FROM ${t}`).get().c, 0);
+});
+
+test('reminder text escalates', () => {
+  assert.notEqual(reminderText(1, { num: 'A' }), reminderText(4, { num: 'A' }));
+});
+
+test('per-user daily cap defers, per-recipient cap defers, unsubscribe stops and blocks', async () => {
+  const { DAILY_CAP, PER_RECIPIENT_DAILY, unsubLink } = await import('../src/index.js');
+  const e = env(); e.UNSUB_SECRET = 's'; e.API_URL = 'https://api';
+  const { session } = await login(e);
+  const mk = (id, to) => ({ id, num: id, clientEmail: to, due: '2020-01-01', updatedAt: 5 });
+  await call(e, 'POST', '/api/invoices/sync', { invoices: [mk('a', 'x@x.com'), mk('b', 'x@x.com'), mk('c', 'x@x.com'), mk('d', 'y@x.com')] }, session);
+  for (const i of ['a', 'b', 'c', 'd']) await call(e, 'POST', `/api/invoices/${i}/schedule`, null, session);
+  sent.length = 0;
+  const r = await runDueReminders(e);
+  const toX = sent.filter(m => m.to[0].email === 'x@x.com').length;
+  assert.equal(toX, PER_RECIPIENT_DAILY); assert.ok(r.deferred >= 1);
+  assert.match(sent[0].textContent, /Stop these reminders: https:\/\/api\/u\?e=/);
+  // user cap
+  e.DB.raw.exec("UPDATE users SET plan='free'");
+  for (let i = 0; i < DAILY_CAP.free; i++) e.DB.raw.prepare('INSERT INTO sent_log(user_id,to_email,ts) VALUES((SELECT id FROM users),?,?)').run('z' + i + '@x.com', Math.floor(Date.now() / 1000));
+  e.DB.raw.exec('UPDATE reminders SET send_at=0');
+  sent.length = 0; const r2 = await runDueReminders(e); assert.equal(r2.sent, 0);
+  // unsubscribe: bad sig rejected, good sig suppresses and cancels
+  assert.equal((await handle(new Request('https://api/u?e=y%40x.com&s=bad'), e)).status, 400);
+  const link = await unsubLink(e, 'y@x.com');
+  assert.equal((await handle(new Request(link), e)).status, 200);
+  assert.equal((await call(e, 'POST', '/api/invoices/d/schedule', null, session)).body.error, 'recipient_opted_out');
+  assert.equal(e.DB.raw.prepare("SELECT COUNT(*) c FROM reminders r JOIN invoices i ON i.id=r.invoice_id WHERE i.client_email='y@x.com' AND r.status='pending'").get().c, 0);
+});
+
+test('global daily cap defers everything', async () => {
+  const e = env(); e.GLOBAL_REMINDER_CAP = '1'; const { session } = await login(e);
+  await call(e, 'POST', '/api/invoices/sync', { invoices: [{ id: 'a', clientEmail: 'a@x.com', due: '2020-01-01', updatedAt: 5 }, { id: 'b', clientEmail: 'b@x.com', due: '2020-01-01', updatedAt: 5 }] }, session);
+  await call(e, 'POST', '/api/invoices/a/schedule', null, session); await call(e, 'POST', '/api/invoices/b/schedule', null, session);
+  sent.length = 0; const r = await runDueReminders(e); assert.equal(r.sent, 1); assert.ok(r.deferred >= 1);
+});
