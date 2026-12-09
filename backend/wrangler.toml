@@ -2,8 +2,7 @@ name = "unpaidly-api"
 main = "src/index.js"
 compatibility_date = "2026-01-01"
 
-[triggers]
-crons = ["*/15 * * * *"]
+# Cron stays OFF until Brevo is approved and verified (see DEPLOY.md). Add back: [triggers] crons = ["*/15 * * * *"]
 
 [[d1_databases]]
 binding = "DB"
