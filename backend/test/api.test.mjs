@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
-import { handle, runDueReminders, scheduleInvoice, reminderText, FREE_INVOICE_LIMIT } from '../src/index.js';
+import { linkAllowed, handle, runDueReminders, scheduleInvoice, reminderText, safeLink, clean, FREE_INVOICE_LIMIT, MAX_SYNC_INVOICES, RUN_LIMIT } from '../src/index.js';
 
 // Minimal D1 shim over node:sqlite
 function makeDB() {
@@ -83,13 +83,13 @@ test('sync: newest wins, free plan limit of 5 enforced, paid cancels reminders',
 
 test('scheduler sends due reminders once, skips paid, retries failures then gives up', async () => {
   const e = env(); const { session } = await login(e);
-  const inv = { id: 'a', num: 'A1', amt: 50, cur: 'EUR', client: 'Bob', clientEmail: 'bob@x.com', link: 'https://pay/x', me: 'Sam', due: '2020-01-01', updatedAt: 5 };
+  const inv = { id: 'a', num: 'A1', amt: 50, cur: 'EUR', client: 'Bob', clientEmail: 'bob@x.com', link: 'https://pay.x.com/x', me: 'Sam', due: '2020-01-01', updatedAt: 5 };
   await call(e, 'POST', '/api/invoices/sync', { invoices: [inv] }, session);
   await call(e, 'POST', '/api/invoices/a/schedule', null, session);
   sent.length = 0;
   const r1 = await runDueReminders(e);
   assert.ok(r1.sent >= 1); assert.equal(sent[0].to[0].email, 'bob@x.com');
-  assert.match(sent[0].textContent, /Pay here: https:\/\/pay\/x/);
+  assert.match(sent[0].textContent, /Pay here: https:\/\/pay\.x\.com\/x/);
   const r2 = await runDueReminders(e); assert.equal(r2.sent, 0); // no double send
   // failure path (second invoice, so the first one's sent stage stays untouched)
   await call(e, 'POST', '/api/invoices/sync', { invoices: [{ ...inv, id: 'f', num: 'F1', clientEmail: 'fail@x.com', updatedAt: 6 }] }, session);
@@ -248,4 +248,103 @@ test('sync rejects oversized or malformed invoices instead of storing truncated 
   assert.deepEqual(r.body.invoices.map(x => x.id), ['ok']);
   const stored = e.DB.raw.prepare('SELECT data FROM invoices').all();
   for (const row of stored) JSON.parse(row.data);
+});
+
+test('safeLink accepts only plain https links on a real domain', () => {
+  assert.equal(safeLink('https://pay.example.com/x'), 'https://pay.example.com/x');
+  for (const bad of ['http://pay.example.com', 'javascript:alert(1)', 'https://user:pw@pay.example.com', 'https://127.0.0.1/x', 'https://localhost/x', 'https://pay.example.com:8443/x', 'https://' + 'a'.repeat(250) + '.com', 'ftp://a.com', 'not a url', null, 42])
+    assert.equal(safeLink(bad), '', String(bad));
+});
+
+test('reminder text is single-line, length limited and drops unsafe links', () => {
+  const t = reminderText(1, { num: 'A1\nBcc: evil@x.com', amt: '9'.repeat(100), cur: 'EUR', client: 'Bob', me: 'Sam' + 'x'.repeat(500), link: 'http://evil.test' });
+  assert.ok(!t.includes('Pay here'));
+  assert.ok(!/A1\nBcc/.test(t));
+  assert.ok(t.length < 900);
+  assert.equal(clean('a\r\nb\u0000c', 10), 'a b c');
+});
+
+test('sync handles at most MAX_SYNC_INVOICES per call and reports the rest as deferred', async () => {
+  const e = env(); const { session } = await login(e);
+  const invoices = Array.from({ length: MAX_SYNC_INVOICES + 3 }, (_, i) => ({ id: 'i' + i, num: 'N' + i, updatedAt: Date.now(), paid: true }));
+  const r = await call(e, 'POST', '/api/invoices/sync', { invoices }, session);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.invoices.length, MAX_SYNC_INVOICES);
+  assert.deepEqual(r.body.deferred, ['i12', 'i13', 'i14']);
+});
+
+test('global sign-in cap per hour blocks new logins across users', async () => {
+  const e = env(); e.GLOBAL_LOGIN_CAP_HOUR = 3;
+  for (let i = 0; i < 3; i++) assert.equal((await call(e, 'POST', '/api/auth/request', { email: `u${i}@x.com` })).status, 200);
+  assert.equal((await call(e, 'POST', '/api/auth/request', { email: 'u9@x.com' })).status, 429);
+});
+
+test('cron run sends at most RUN_LIMIT, survives one bad row, and marks sending before the send', async () => {
+  const e = env(); const { session } = await login(e);
+  const t = Math.floor(Date.now() / 1000);
+  const raw = e.DB.raw;
+  for (let i = 0; i < 8; i++) {
+    raw.prepare('INSERT INTO invoices(id,user_id,data,client_email,due_at,paid,updated_at,deleted) VALUES(?,?,?,?,?,0,1,0)')
+      .run('v' + i, raw.prepare('SELECT id FROM users').get().id, i === 2 ? '{bad json' : JSON.stringify({ num: 'N' + i, amt: '1', cur: 'EUR', client: 'C', me: 'Me' }), `c${i}@x.com`, t - 9 * 86400);
+    raw.prepare('INSERT INTO reminders(user_id,invoice_id,send_at,stage) VALUES((SELECT id FROM users),?,?,1)').run('v' + i, t - 10);
+  }
+  sent.length = 0;
+  const r = await runDueReminders(e, 50);
+  assert.ok(r.sent + r.failed <= RUN_LIMIT, JSON.stringify(r));
+  assert.equal(r.failed, 1);
+  assert.equal(r.sent, RUN_LIMIT - 1);
+  assert.equal(raw.prepare("SELECT COUNT(*) c FROM reminders WHERE status='sending'").get().c, 0);
+  assert.equal(raw.prepare("SELECT COUNT(*) c FROM reminders WHERE status='failed'").get().c, 1);
+});
+
+test('pay link must sit on the sender account domain or an owner-listed host', () => {
+  assert.equal(linkAllowed('https://pay.x.com/a', 'me@x.com'), 'https://pay.x.com/a');
+  assert.equal(linkAllowed('https://x.com/a', 'me@x.com'), 'https://x.com/a');
+  assert.equal(linkAllowed('https://evilx.com/a', 'me@x.com'), '');
+  assert.equal(linkAllowed('https://x.com.evil.test/a', 'me@x.com'), '');
+  assert.equal(linkAllowed('https://paypal.me/a', 'me@gmail.com'), '');
+  assert.equal(linkAllowed('https://paypal.me/a', 'me@gmail.com', 'paypal.me'), 'https://paypal.me/a');
+  const t = reminderText(1, { num: 'A1', amt: 5, cur: 'USD', client: 'Bob', me: 'Sam', link: 'https://evil.test/x' }, { ownerEmail: 'me@x.com' });
+  assert.ok(!t.includes('Pay here') && !t.includes('evil'));
+});
+
+test('typed text cannot carry a link or domain into the email', () => {
+  const t = reminderText(1, { num: 'A1 http://evil.test/x', amt: 5, cur: 'USD', client: 'Bob www.evil.test pay now', me: 'Sam evil.com/login' });
+  assert.ok(!/evil/.test(t), t);
+});
+
+test('login request does not say ok when the mail did not go out, and leaves no usable token', async () => {
+  const e = env(); globalThis.__failMail = true;
+  try {
+    const r = await call(e, 'POST', '/api/auth/request', { email: 'q@x.com' });
+    assert.equal(r.status, 502); assert.equal(r.body.error, 'mail_failed');
+  } finally { globalThis.__failMail = false; }
+  assert.equal(e.DB.raw.prepare('SELECT COUNT(*) c FROM login_tokens').get().c, 0);
+  const e2 = env(); delete e2.BREVO_API_KEY;
+  assert.equal((await call(e2, 'POST', '/api/auth/request', { email: 'q@x.com' })).status, 502);
+});
+
+test('a reminder is marked sending before the mail call (a crash cannot cause a double send)', async () => {
+  const e = env(); const { session } = await login(e);
+  await call(e, 'POST', '/api/invoices/sync', { invoices: [{ id: 'z', num: 'Z1', amt: 5, cur: 'USD', client: 'Bob', clientEmail: 'bob@x.com', due: '2020-01-01', updatedAt: 5 }] }, session);
+  await call(e, 'POST', '/api/invoices/z/schedule', null, session);
+  let seen;
+  const orig = globalThis.fetch;
+  globalThis.fetch = async (u, init) => { if (String(u).includes('brevo')) { seen = e.DB.raw.prepare("SELECT status FROM reminders WHERE invoice_id='z' ORDER BY id").all().map(r => r.status); return { ok: true, status: 201 }; } return orig(u, init); };
+  try { await runDueReminders(e); } finally { globalThis.fetch = orig; }
+  assert.ok(seen.includes('sending'), JSON.stringify(seen));
+});
+
+test('D1 Free budget: one sync call (12 new invoices) and one cron run (5 reminders) stay under 50 queries each', async () => {
+  const e = env(); const { session } = await login(e);
+  let n = 0; const real = e.DB.prepare; e.DB.prepare = sql => { n++; return real(sql); };
+  const mk = i => ({ id: 'b' + i, num: 'B' + i, amt: 10, cur: 'USD', client: 'C', clientEmail: 'c' + i + '@x.com', due: '2020-01-01', paid: true, updatedAt: 1000 + i });
+  n = 0; const r = await call(e, 'POST', '/api/invoices/sync', { invoices: Array.from({ length: MAX_SYNC_INVOICES }, (_, i) => mk(i)) }, session);
+  assert.equal(r.status, 200); assert.ok(n < 50, 'sync used ' + n + ' queries');
+  // five open invoices, all due now, each to a different recipient
+  const open = i => ({ ...mk(i), id: 'o' + i, paid: false, updatedAt: 5000 + i });
+  await call(e, 'POST', '/api/invoices/sync', { invoices: [0, 1, 2, 3, 4].map(open) }, session);
+  for (let i = 0; i < 5; i++) await call(e, 'POST', `/api/invoices/o${i}/schedule`, null, session);
+  n = 0; const run = await runDueReminders(e, 50);
+  assert.ok(run.sent >= 1 && run.sent <= RUN_LIMIT); assert.ok(n < 50, 'cron run used ' + n + ' queries');
 });

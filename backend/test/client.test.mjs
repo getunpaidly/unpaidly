@@ -70,3 +70,12 @@ test('login token is removed from the URL after use', async () => {
   const env = mkEnv(); const a = device(env); let replaced = false; a.root.history.replaceState = () => { replaced = true; };
   await signIn(a, 'h@x.com'); assert.ok(replaced);
 });
+
+test('more than 12 invoices: the client sends chunks of 12 and all of them sync (no starvation)', async () => {
+  const env = mkEnv(); const a = device(env), b = device(env);
+  await signIn(a, 'big@x.com'); await signIn(b, 'big@x.com');
+  const list = Array.from({ length: 30 }, (_, i) => inv(String(i + 1), { paid: true }));
+  a.store.ic_invoices_v1 = JSON.stringify(list);
+  assert.equal((await a.S.syncNow()).total, 30);
+  assert.equal((await b.S.syncNow()).total, 30);
+});
