@@ -1,6 +1,7 @@
 # Deploy runbook (free tiers, no card)
 
 Deployment procedure vs verified deployment:
+- 10 Dec 2026: Cloudflare Workers Builds is connected to this repo (production branch main, root directory backend, deploy command `npx wrangler deploy`). A push to main under backend/ deploys the Worker. Cron trigger is OFF in wrangler.toml. Deployment result is recorded in the PR #5 / issue thread, not here, until verified.
 - Health check 9 Dec 2026 10:42 Dubai: https://unpaidly-api.unpaidly.workers.dev/api/health returned HTTP 200 {"ok":true}. That build is older than this branch (static CORS origin). Code version in production is otherwise unverified.
 - Verified deployment of this branch head: NONE in this repo. No evidence (health-check output, dashboard screenshot without secrets) is attached yet. Treat the Worker and D1 as not deployed until section C is run and its output is posted on the PR.
 - Unverified claim from the previous revision of this file: a Worker `unpaidly-api` and D1 `unpaidly-db` were created on the brand Cloudflare account. This was not checked by QA or the owner.
