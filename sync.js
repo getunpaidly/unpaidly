@@ -52,7 +52,20 @@
       Object.keys(meta).forEach(function (id) { // gone locally = deleted
         if (!seen[id] && meta[id].known && !meta[id].del) { meta[id].u = now; meta[id].del = true; out.push(toServer({ id: id }, now, true)); }
       });
-      return req('/api/invoices/sync', 'POST', { invoices: out }, session).then(function (r) {
+      // The server handles at most 12 invoices per call (D1 Free query budget): send in chunks, use the last answer.
+      var CHUNK = 12, chunks = [];
+      for (var ci = 0; ci < out.length; ci += CHUNK) chunks.push(out.slice(ci, ci + CHUNK));
+      if (!chunks.length) chunks.push([]);
+      var rej = [];
+      var sendChunk = function (i) {
+        return req('/api/invoices/sync', 'POST', { invoices: chunks[i] }, session).then(function (r) {
+          if (r.__status !== 200) return r;
+          rej = rej.concat(r.rejected || []);
+          if (i + 1 < chunks.length) return sendChunk(i + 1);
+          r.rejected = rej; return r;
+        });
+      };
+      return sendChunk(0).then(function (r) {
         if (r.__status === 401) { ls().removeItem(SESSION); return { ok: false, error: 'signed_out' }; }
         if (r.__status !== 200) return { ok: false, error: r.error || 'server' };
         var byId = {}; local.forEach(function (o) { byId[o.id] = o; });
