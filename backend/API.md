@@ -14,7 +14,7 @@ Times are milliseconds since epoch. Errors: `{ "error": "<code>" }`.
 | DELETE /api/account | yes | | `{deleted:true}` removes user, invoices, reminders, sessions, send log |
 | GET /u?e=&s= | no | | Recipient opt-out (signed link in every reminder). Adds the address to the suppression list and cancels its pending reminders |
 
-Reminder ladder: stage 1 on the due date, then +3, +7, +14 days. An already-overdue invoice gets only the latest applicable stage now.
+Reminder ladder: Friendly +1, Firm +7, Final notice +14, Formal request +30 days after the due date (see the table below). An already-overdue invoice gets only the latest applicable stage now.
 Marking an invoice paid or deleting it cancels pending reminders.
 
 ## Abuse limits (all server side)
@@ -40,4 +40,4 @@ Security notes: CORS uses an exact allow-list (`ALLOWED_ORIGIN`, comma separated
 
 This matches `index.html` (Day +1 Friendly, +7 Firm, +14 Final notice, +30 Formal request). A test reads `index.html` and fails if the two drift apart.
 Re-scheduling an invoice never creates or sends a stage that was already sent; only unsent stages are rescheduled.
-Templates only, not legal advice. The backend is not deployed or wired to the app.
+Templates only, not legal advice. A Worker answers at https://unpaidly-api.unpaidly.workers.dev/api/health (checked 9 Dec 2026 10:42 Dubai), but it is an older build than this branch and is not called by the app. Email sending is off.

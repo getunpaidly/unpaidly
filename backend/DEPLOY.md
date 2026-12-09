@@ -1,7 +1,8 @@
 # Deploy runbook (free tiers, no card)
 
 Deployment procedure vs verified deployment:
-- Verified deployment: NONE in this repo. No evidence (health-check output, dashboard screenshot without secrets) is attached yet. Treat the Worker and D1 as not deployed until section C is run and its output is posted on the PR.
+- Health check 9 Dec 2026 10:42 Dubai: https://unpaidly-api.unpaidly.workers.dev/api/health returned HTTP 200 {"ok":true}. That build is older than this branch (static CORS origin). Code version in production is otherwise unverified.
+- Verified deployment of this branch head: NONE in this repo. No evidence (health-check output, dashboard screenshot without secrets) is attached yet. Treat the Worker and D1 as not deployed until section C is run and its output is posted on the PR.
 - Unverified claim from the previous revision of this file: a Worker `unpaidly-api` and D1 `unpaidly-db` were created on the brand Cloudflare account. This was not checked by QA or the owner.
 - Required config (the Worker refuses to send mail or serve opt-out links without it): `UNSUB_SECRET` (16+ random characters, no default) and `ALLOWED_ORIGIN` (exact origin of the app, for example https://getunpaidly.github.io; if unset, CORS sends no allow-origin header).
 - Not done: Brevo (email sending). Do not enable Brevo, FROM_EMAIL, BREVO_API_KEY or the cron trigger until QA passes and the owner approves an external service.
