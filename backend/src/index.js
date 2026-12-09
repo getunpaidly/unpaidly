@@ -18,7 +18,7 @@ const FIELD_MAX = { num: 40, amt: 24, cur: 8, client: 80, me: 80 };
 export function clean(v, max) {
   return String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g, ' ')
     .replace(/\b(?:https?|ftp|mailto|data|javascript):\S*/gi, ' ').replace(/\bwww\.\S*/gi, ' ')
-    .replace(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|co|me|app|ly|xyz|info|biz|ru|cn|tk|top|site|online|link|click|dev|ai|de|fr|es|pt|uk|in|ae|ng|br|mx)\b\S*/gi, ' ')
+    .replace(/\/\/\S*/g, ' ').replace(/[\p{L}\p{N}_-]+(?:\.[\p{L}_-]{2,})+\S*/giu, ' ')
     .replace(/\s+/g, ' ').trim().slice(0, max);
 }
 // The pay link must also sit on a domain the sender controls: the domain of the account email they typed at
@@ -205,7 +205,7 @@ export async function scheduleInvoice(env, user, invoiceId) {
   if (inv.paid) return { status: 400, body: { error: 'already_paid' } };
   if (await env.DB.prepare('SELECT 1 x FROM suppressed WHERE email=?').bind(inv.client_email.toLowerCase()).first()) return { status: 400, body: { error: 'recipient_opted_out' } };
   // Stages already sent for this invoice are never created again; only unsent stages are (re)scheduled.
-  const sentRows = await env.DB.prepare("SELECT stage FROM reminders WHERE user_id=? AND invoice_id=? AND status='sent'").bind(user.id, invoiceId).all();
+  const sentRows = await env.DB.prepare("SELECT stage FROM reminders WHERE user_id=? AND invoice_id=? AND status IN ('sent','sending')").bind(user.id, invoiceId).all();
   const sentStages = new Set(sentRows.results.map(r => r.stage));
   await env.DB.prepare("UPDATE reminders SET status='cancelled' WHERE user_id=? AND invoice_id=? AND status='pending'").bind(user.id, invoiceId).run();
   const base = inv.due_at || now();
@@ -250,6 +250,8 @@ export async function runDueReminders(env, limit = RUN_LIMIT) {
     "SELECT r.*, i.data, i.client_email, i.paid, i.deleted, u.plan, u.email AS owner_email FROM reminders r JOIN invoices i ON i.user_id=r.user_id AND i.id=r.invoice_id JOIN users u ON u.id=r.user_id WHERE r.status='pending' AND r.send_at<=? ORDER BY r.send_at LIMIT ?"
   ).bind(now(), limit).all();
   let sent = 0, failed = 0, skipped = 0, deferred = 0;
+  // A run that died mid-send leaves 'sending'. After an hour call it failed (never retried: the mail may have gone out).
+  await env.DB.prepare("UPDATE reminders SET status='failed' WHERE status='sending' AND send_at<?").bind(now() - 3600).run();
   const since = now() - DAY;
   const globalCap = Number(env.GLOBAL_REMINDER_CAP) || GLOBAL_REMINDER_CAP;
   let globalSent = (await env.DB.prepare('SELECT COUNT(*) c FROM sent_log WHERE ts>?').bind(since).first()).c;
@@ -257,7 +259,7 @@ export async function runDueReminders(env, limit = RUN_LIMIT) {
    try {
     const cancel = async () => { await env.DB.prepare("UPDATE reminders SET status='cancelled' WHERE id=?").bind(r.id).run(); skipped++; };
     if (r.paid || r.deleted || !r.client_email) { await cancel(); continue; }
-    if (await env.DB.prepare("SELECT 1 x FROM reminders WHERE user_id=? AND invoice_id=? AND stage=? AND status='sent' AND id<>?").bind(r.user_id, r.invoice_id, r.stage, r.id).first()) { await cancel(); continue; } // never send a stage twice
+    if (await env.DB.prepare("SELECT 1 x FROM reminders WHERE user_id=? AND invoice_id=? AND stage=? AND status IN ('sent','sending') AND id<>?").bind(r.user_id, r.invoice_id, r.stage, r.id).first()) { await cancel(); continue; } // never send a stage twice
     const to = r.client_email.toLowerCase();
     if (await env.DB.prepare('SELECT 1 x FROM suppressed WHERE email=?').bind(to).first()) { await cancel(); continue; }
     const defer = async () => { await env.DB.prepare('UPDATE reminders SET send_at=? WHERE id=?').bind(now() + 3600, r.id).run(); deferred++; };
@@ -270,7 +272,7 @@ export async function runDueReminders(env, limit = RUN_LIMIT) {
     const d = JSON.parse(r.data);
     const text = reminderText(r.stage, d, { ownerEmail: r.owner_email, hosts: env.PAY_LINK_HOSTS }) + `\n\n--\nSent on behalf of ${clean(d.me, FIELD_MAX.me) || 'the sender'} with Unpaidly. Stop these reminders: ${await unsubLink(env, to)}`;
     // Mark 'sending' first: if the run dies mid-send, the reminder is never sent twice.
-    await env.DB.prepare("UPDATE reminders SET status='sending' WHERE id=? AND status='pending'").bind(r.id).run();
+    await env.DB.prepare("UPDATE reminders SET status='sending', send_at=? WHERE id=? AND status='pending'").bind(now(), r.id).run(); // send_at doubles as the 'sending since' time
     const res = await sendEmail(env, r.client_email, SUBJECTS[r.stage - 1].replace('{n}', clean(d.num, FIELD_MAX.num)), text);
     if (res.ok) {
       await env.DB.prepare("UPDATE reminders SET status='sent' WHERE id=?").bind(r.id).run();
