@@ -370,3 +370,10 @@ test("'sending' counts as sent when scheduling, and a 'sending' older than 1 hou
   assert.equal(e.DB.raw.prepare("SELECT COUNT(*) c FROM reminders WHERE status='failed'").get().c, 1);
   assert.equal(sent.length, 0);
 });
+
+test('free-mail sign-in domains do not unlock an owner-domain pay link', () => {
+  assert.equal(linkAllowed('https://gmail.com/pay', 'me@gmail.com'), '');
+  assert.equal(linkAllowed('https://pay.yahoo.com/a', 'me@yahoo.com'), '');
+  assert.equal(linkAllowed('https://pay.mybiz.com/a', 'me@mybiz.com'), 'https://pay.mybiz.com/a');
+  assert.equal(linkAllowed('https://pay.me.io/a', 'me@gmail.com', 'pay.me.io'), 'https://pay.me.io/a');
+});
