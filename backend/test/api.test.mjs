@@ -348,3 +348,25 @@ test('D1 Free budget: one sync call (12 new invoices) and one cron run (5 remind
   n = 0; const run = await runDueReminders(e, 50);
   assert.ok(run.sent >= 1 && run.sent <= RUN_LIMIT); assert.ok(n < 50, 'cron run used ' + n + ' queries');
 });
+
+test('typed text: generic domain-looking text is removed for any TLD, including //host', () => {
+  for (const bad of ['evil.shop', 'evil.pw', 'pay-evil.cc', '//evil.zip/a', 'see evil.xyz/login now', 'a.b.cd/x']) {
+    const out = clean('Sam ' + bad, 80);
+    assert.ok(!/evil|\.cd|\/\//.test(out), bad + ' -> ' + out);
+  }
+  assert.equal(clean('INV-2026.12 No. 5 Sam', 40), 'INV-2026.12 No. 5 Sam');
+});
+
+test("'sending' counts as sent when scheduling, and a 'sending' older than 1 hour becomes 'failed' (never retried)", async () => {
+  const e = env(); const { session } = await login(e);
+  await call(e, 'POST', '/api/invoices/sync', { invoices: [{ id: 'w', num: 'W1', amt: 5, cur: 'USD', client: 'Bob', clientEmail: 'bob@x.com', due: '2020-01-01', updatedAt: 5 }] }, session);
+  await call(e, 'POST', '/api/invoices/w/schedule', null, session);
+  e.DB.raw.exec("UPDATE reminders SET status='sending', send_at=" + (Math.floor(Date.now() / 1000) - 60));
+  const again = await call(e, 'POST', '/api/invoices/w/schedule', null, session);
+  assert.equal(e.DB.raw.prepare("SELECT COUNT(*) c FROM reminders WHERE status='pending' AND stage=(SELECT stage FROM reminders WHERE status='sending')").get().c, 0, JSON.stringify(again.body));
+  sent.length = 0; await runDueReminders(e); assert.equal(sent.length, 0); // recent 'sending' is left alone
+  e.DB.raw.exec("UPDATE reminders SET send_at=" + (Math.floor(Date.now() / 1000) - 7200) + " WHERE status='sending'");
+  await runDueReminders(e);
+  assert.equal(e.DB.raw.prepare("SELECT COUNT(*) c FROM reminders WHERE status='failed'").get().c, 1);
+  assert.equal(sent.length, 0);
+});
