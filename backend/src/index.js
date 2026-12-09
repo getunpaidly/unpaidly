@@ -10,6 +10,35 @@ export const STAGE_DAYS = [1, 7, 14, 30]; // days after due date for stages 1..4
 export const STAGE_NAMES = ['Friendly', 'Firm', 'Final notice', 'Formal request'];
 const DAY = 86400;
 export const MAX_INVOICE_JSON = 8000;
+export const MAX_SYNC_INVOICES = 12; // D1 Free allows 50 queries per invocation; ~3 per invoice
+export const RUN_LIMIT = 5; // reminders per cron run (~8 queries each, stays under 50)
+export const GLOBAL_LOGIN_CAP_HOUR = 10; // sign-in emails per hour across all users
+const FIELD_MAX = { num: 40, amt: 24, cur: 8, client: 80, me: 80 };
+// Plain, single-line, length-limited text for anything that ends up in an email we send.
+export function clean(v, max) {
+  return String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g, ' ')
+    .replace(/\b(?:https?|ftp|mailto|data|javascript):\S*/gi, ' ').replace(/\bwww\.\S*/gi, ' ')
+    .replace(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|co|me|app|ly|xyz|info|biz|ru|cn|tk|top|site|online|link|click|dev|ai|de|fr|es|pt|uk|in|ae|ng|br|mx)\b\S*/gi, ' ')
+    .replace(/\s+/g, ' ').trim().slice(0, max);
+}
+// The pay link must also sit on a domain the sender controls: the domain of the account email they typed at
+// sign-in (or a subdomain), or a host the owner lists in env.PAY_LINK_HOSTS. Anything else is dropped.
+export function linkAllowed(link, ownerEmail, extraHosts) {
+  if (!link) return '';
+  let host; try { host = new URL(link).hostname.toLowerCase(); } catch { return ''; }
+  const dom = String(ownerEmail || '').toLowerCase().split('@')[1] || '';
+  const list = [dom, ...String(extraHosts || '').split(',').map(x => x.trim().toLowerCase())].filter(Boolean);
+  return list.some(h => host === h || host.endsWith('.' + h)) ? link : '';
+}
+// Only a plain https link with a real domain name (no credentials, no IP address, no odd port).
+export function safeLink(v) {
+  if (typeof v !== 'string' || v.length > 200) return '';
+  let u; try { u = new URL(v.trim()); } catch { return ''; }
+  if (u.protocol !== 'https:' || u.username || u.password || u.port) return '';
+  const h = u.hostname;
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(h) || /^\d+(\.\d+)+$/.test(h)) return '';
+  return u.href;
+}
 const now = () => Math.floor(Date.now() / 1000);
 const enc = new TextEncoder();
 
@@ -44,14 +73,15 @@ const json = (env, data, status = 200) =>
 
 export async function sendEmail(env, to, subject, text) {
   if (!env.BREVO_API_KEY) return { ok: false, error: 'no_provider' };
-  const r = await fetch('https://api.brevo.com/v3/smtp/email', {
+  let r;
+  try { r = await fetch('https://api.brevo.com/v3/smtp/email', {
     method: 'POST',
     headers: { 'api-key': env.BREVO_API_KEY, 'content-type': 'application/json' },
     body: JSON.stringify({
       sender: { email: env.FROM_EMAIL, name: env.FROM_NAME || 'Unpaidly' },
       to: [{ email: to }], subject, textContent: text,
     }),
-  });
+  }); } catch { return { ok: false, error: 'network' }; }
   return { ok: r.ok, status: r.status };
 }
 
@@ -95,11 +125,17 @@ async function requestLogin(req, env) {
     'SELECT COUNT(*) c FROM login_tokens WHERE email=? AND expires_at>?'
   ).bind(e, now() + 900 - 3600).first();
   if (recent.c >= 5) return json(env, { error: 'rate_limited' }, 429);
+  const all = await env.DB.prepare('SELECT COUNT(*) c FROM login_tokens WHERE expires_at>?').bind(now() + 900 - 3600).first();
+  if (all.c >= (Number(env.GLOBAL_LOGIN_CAP_HOUR) || GLOBAL_LOGIN_CAP_HOUR)) return json(env, { error: 'rate_limited' }, 429);
   const token = rand();
   await env.DB.prepare('INSERT INTO login_tokens(token_hash,email,expires_at) VALUES(?,?,?)')
     .bind(await sha256(token), e, now() + 900).run();
   const link = `${env.APP_URL}#login=${token}`;
-  await sendEmail(env, e, 'Your Unpaidly sign-in link', `Open this link to sign in (valid 15 minutes):\n${link}\n\nIf you did not ask for it, ignore this email.`);
+  const mail = await sendEmail(env, e, 'Your Unpaidly sign-in link', `Open this link to sign in (valid 15 minutes):\n${link}\n\nIf you did not ask for it, ignore this email.`);
+  if (!mail.ok) { // never say ok when no mail went out; drop the unusable token
+    await env.DB.prepare('DELETE FROM login_tokens WHERE token_hash=?').bind(await sha256(token)).run();
+    return json(env, { error: 'mail_failed' }, 502);
+  }
   return json(env, { ok: true }); // same answer whether or not the email exists
 }
 
@@ -126,6 +162,8 @@ async function verifyLogin(req, env) {
 async function syncInvoices(req, env, user) {
   const body = await req.json().catch(() => null);
   if (!body || !Array.isArray(body.invoices) || body.invoices.length > 500) return json(env, { error: 'bad_body' }, 400);
+  const deferred = body.invoices.slice(MAX_SYNC_INVOICES).map(i => i && typeof i.id === 'string' ? i.id : null).filter(Boolean);
+  body.invoices = body.invoices.slice(0, MAX_SYNC_INVOICES);
   const live = await env.DB.prepare('SELECT COUNT(*) c FROM invoices WHERE user_id=? AND deleted=0 AND paid=0').bind(user.id).first();
   let count = live.c;
   const rejected = [];
@@ -155,7 +193,7 @@ async function syncInvoices(req, env, user) {
   const all = await env.DB.prepare('SELECT data, updated_at, deleted FROM invoices WHERE user_id=?').bind(user.id).all();
   return json(env, {
     invoices: all.results.map(r => ({ ...JSON.parse(r.data), updatedAt: r.updated_at, deleted: !!r.deleted })),
-    rejected, limit: user.plan === 'free' ? FREE_INVOICE_LIMIT : null,
+    rejected, deferred, limit: user.plan === 'free' ? FREE_INVOICE_LIMIT : null,
   });
 }
 
@@ -190,7 +228,10 @@ export async function scheduleInvoice(env, user, invoiceId) {
 
 const SUBJECTS = ['Friendly reminder: invoice {n}', 'Follow-up: invoice {n} is overdue', 'Final notice: invoice {n}', 'Formal payment request: invoice {n}'];
 // Wording mirrors the app's stage texts (en): Friendly, Firm, Final notice, Formal request.
-export function reminderText(stage, d) {
+export function reminderText(stage, d0, allow) {
+  const d = { num: clean(d0.num, FIELD_MAX.num), amt: clean(d0.amt, FIELD_MAX.amt), cur: clean(d0.cur, FIELD_MAX.cur),
+    client: clean(d0.client, FIELD_MAX.client), me: clean(d0.me, FIELD_MAX.me), link: safeLink(d0.link) };
+  if (allow) d.link = linkAllowed(d.link, allow.ownerEmail, allow.hosts);
   const amt = `${d.amt || ''} ${d.cur || ''}`.trim();
   const body = [
     `A quick reminder that invoice ${d.num || ''} for ${amt} is now overdue.`,
@@ -202,17 +243,18 @@ export function reminderText(stage, d) {
   return lines.filter((x, i) => x !== '' || i > 3).join('\n');
 }
 
-export async function runDueReminders(env, limit = 50) {
+export async function runDueReminders(env, limit = RUN_LIMIT) {
+  limit = Math.min(Number(limit) || RUN_LIMIT, RUN_LIMIT);
   try { secret(env); } catch { return { sent: 0, failed: 0, skipped: 0, deferred: 0, error: 'missing_unsub_secret' }; }
   const due = await env.DB.prepare(
-    "SELECT r.*, i.data, i.client_email, i.paid, i.deleted, u.plan FROM reminders r JOIN invoices i ON i.user_id=r.user_id AND i.id=r.invoice_id JOIN users u ON u.id=r.user_id WHERE r.status='pending' AND r.send_at<=? ORDER BY r.send_at LIMIT ?"
+    "SELECT r.*, i.data, i.client_email, i.paid, i.deleted, u.plan, u.email AS owner_email FROM reminders r JOIN invoices i ON i.user_id=r.user_id AND i.id=r.invoice_id JOIN users u ON u.id=r.user_id WHERE r.status='pending' AND r.send_at<=? ORDER BY r.send_at LIMIT ?"
   ).bind(now(), limit).all();
   let sent = 0, failed = 0, skipped = 0, deferred = 0;
-  try { secret(env); } catch { return { sent, failed, skipped, deferred, error: 'missing_unsub_secret' }; }
   const since = now() - DAY;
   const globalCap = Number(env.GLOBAL_REMINDER_CAP) || GLOBAL_REMINDER_CAP;
   let globalSent = (await env.DB.prepare('SELECT COUNT(*) c FROM sent_log WHERE ts>?').bind(since).first()).c;
   for (const r of due.results) {
+   try {
     const cancel = async () => { await env.DB.prepare("UPDATE reminders SET status='cancelled' WHERE id=?").bind(r.id).run(); skipped++; };
     if (r.paid || r.deleted || !r.client_email) { await cancel(); continue; }
     if (await env.DB.prepare("SELECT 1 x FROM reminders WHERE user_id=? AND invoice_id=? AND stage=? AND status='sent' AND id<>?").bind(r.user_id, r.invoice_id, r.stage, r.id).first()) { await cancel(); continue; } // never send a stage twice
@@ -226,8 +268,10 @@ export async function runDueReminders(env, limit = 50) {
     const byTo = (await env.DB.prepare('SELECT COUNT(*) c FROM sent_log WHERE to_email=? AND ts>?').bind(to, since).first()).c;
     if (byTo >= PER_RECIPIENT_DAILY) { await defer(); continue; }
     const d = JSON.parse(r.data);
-    const text = reminderText(r.stage, d) + `\n\n--\nSent on behalf of ${d.me || 'the sender'} with Unpaidly. Stop these reminders: ${await unsubLink(env, to)}`;
-    const res = await sendEmail(env, r.client_email, SUBJECTS[r.stage - 1].replace('{n}', d.num || ''), text);
+    const text = reminderText(r.stage, d, { ownerEmail: r.owner_email, hosts: env.PAY_LINK_HOSTS }) + `\n\n--\nSent on behalf of ${clean(d.me, FIELD_MAX.me) || 'the sender'} with Unpaidly. Stop these reminders: ${await unsubLink(env, to)}`;
+    // Mark 'sending' first: if the run dies mid-send, the reminder is never sent twice.
+    await env.DB.prepare("UPDATE reminders SET status='sending' WHERE id=? AND status='pending'").bind(r.id).run();
+    const res = await sendEmail(env, r.client_email, SUBJECTS[r.stage - 1].replace('{n}', clean(d.num, FIELD_MAX.num)), text);
     if (res.ok) {
       await env.DB.prepare("UPDATE reminders SET status='sent' WHERE id=?").bind(r.id).run();
       await env.DB.prepare('INSERT INTO sent_log(user_id,to_email,ts) VALUES(?,?,?)').bind(r.user_id, to, now()).run();
@@ -238,6 +282,10 @@ export async function runDueReminders(env, limit = 50) {
         .bind(attempts, attempts >= 3 ? 'failed' : 'pending', now() + 3600, r.id).run();
       failed++;
     }
+   } catch (e) {
+    failed++;
+    try { await env.DB.prepare("UPDATE reminders SET status='failed', attempts=attempts+1 WHERE id=?").bind(r.id).run(); } catch {}
+   }
   }
   return { sent, failed, skipped, deferred };
 }
