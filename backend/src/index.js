@@ -23,11 +23,12 @@ export function clean(v, max) {
 }
 // The pay link must also sit on a domain the sender controls: the domain of the account email they typed at
 // sign-in (or a subdomain), or a host the owner lists in env.PAY_LINK_HOSTS. Anything else is dropped.
+const FREE_MAIL = new Set(['gmail.com','googlemail.com','yahoo.com','outlook.com','hotmail.com','live.com','icloud.com','me.com','aol.com','proton.me','protonmail.com','gmx.com','mail.com','yandex.com','zoho.com','msn.com']);
 export function linkAllowed(link, ownerEmail, extraHosts) {
   if (!link) return '';
   let host; try { host = new URL(link).hostname.toLowerCase(); } catch { return ''; }
   const dom = String(ownerEmail || '').toLowerCase().split('@')[1] || '';
-  const list = [dom, ...String(extraHosts || '').split(',').map(x => x.trim().toLowerCase())].filter(Boolean);
+  const list = [FREE_MAIL.has(dom) ? '' : dom, ...String(extraHosts || '').split(',').map(x => x.trim().toLowerCase())].filter(Boolean);
   return list.some(h => host === h || host.endsWith('.' + h)) ? link : '';
 }
 // Only a plain https link with a real domain name (no credentials, no IP address, no odd port).
