@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://getunpaidly.github.io/unpaidly/sitemap.xml
